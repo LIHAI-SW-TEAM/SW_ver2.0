@@ -1,0 +1,4 @@
+influxdb-client>=1.37.0
+pyserial>=3.5
+pandas>=1.3.0
+pyarrow>=7.0.0
