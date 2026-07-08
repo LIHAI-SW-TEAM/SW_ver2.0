@@ -1,0 +1,126 @@
+{
+    "_readme": [
+        "이 파일을 config.json 으로 복사한 뒤 token 과 url 을 채울 것.",
+        "config.json 은 .gitignore 에 등록돼 있다(토큰 유출 방지). 따라서 git 으로",
+        "배포하면 config.json 이 따라가지 않는다 — Jetson 에서 이 템플릿을 복사해 만들 것.",
+        "config.json 이 없어도 프로그램은 죽지 않고 기본값으로 동작하지만,",
+        "InfluxDB 전송이 되지 않아 Grafana 에 아무것도 표시되지 않는다.",
+        "",
+        "실행은 반드시 이 파일이 있는 디렉터리에서: cd failsafe && python3 main.py",
+        "(logs/ · data/ · config.json 경로가 모두 실행 위치 기준 상대경로다)"
+    ],
+    "influxdb": {
+        "url": "",
+        "token": "",
+        "org": "myorg",
+        "bucket": "fc-data",
+        "measurement": "fc_telemetry",
+        "batch_size": 500,
+        "flush_interval": 1000,
+        "jitter_interval": 200,
+        "retry_interval": 5000,
+        "max_retries": 5,
+        "max_retry_delay": 30000,
+        "reconnect_interval": 5.0,
+        "timeout": 10.0,
+        "enable_gzip": true
+    },
+    "uart": {
+        "port": "/dev/ttyTHS1",
+        "baudrate": 115200,
+        "timeout": 0.01,
+        "bytesize": 8,
+        "parity": "N",
+        "stopbits": 1
+    },
+    "drone": {
+        "id": "drone_001",
+        "location": "test_field",
+        "operator": "pilot_name"
+    },
+    "performance": {
+        "stats_interval": 2.0,
+        "connection_timeout": 5.0,
+        "max_retry_attempts": 3,
+        "circular_buffer_size": 8192,
+        "worker_threads": 3,
+        "influx_write_hz": 10.0
+    },
+    "data_logging": {
+        "enabled": true,
+        "directory": "data",
+        "format": "both",
+        "downsample_hz": 0.0,
+        "flush_interval_s": 1.0
+    },
+    "error_reporting": {
+        "_note": [
+            "FC 에러 자동 송신. 기본 전부 차단 — 감지·로그·Grafana 는 항상 동작한다.",
+            "켜는 법: send_to_fc=true (주 스위치) + 보낼 판정의 auto_send.<판정>=true. 둘 다 true 인 판정만 나간다.",
+            "  gps: 위성수<6 1s → Byte4 | imu: |acc|>29.42 → Byte5 | vibration: IMU 진동 → Byte5",
+            "  sensor_freeze: GPS 동결→Byte4, IMU·가속도 동결→Byte5 | battery: 전압·SOC → Byte3 | route: 경로 이탈 → Byte9",
+            "send_mode: pulse = 에러 패킷 ×pulse_repeat → (송신 성공 후) normal_delay_ms 뒤 정상 패킷 ×pulse_repeat",
+            "           이상이 계속돼도 반복 안 함. 같은 비트는 same_bit_holdoff_s 안에 다시 펄스하지 않음.",
+            "           latch = 상태가 바뀔 때마다 현재 상태 패킷 (v3 방식)",
+            "⚠ pulse 는 FC 가 1 을 '사건'으로 래치하고 0 을 '재무장'으로만 보는 경우에만 안전하다 — FC 측 확인 필요.",
+            "수동 송신(tools/fc_error.py … --yes)·전체 해제(--clear)는 스위치와 무관하게 항상 나간다. 설정 변경 후 재시작."
+        ],
+        "send_to_fc": false,
+        "auto_send": {
+            "gps": false,
+            "imu": false,
+            "battery": false,
+            "sensor_freeze": false,
+            "vibration": false,
+            "route": false
+        },
+        "send_mode": "pulse",
+        "pulse_repeat": 3,
+        "normal_delay_ms": 100,
+        "same_bit_holdoff_s": 2.0,
+        "manual_command_file": "fc_error_cmd.json",
+        "manual_poll_interval_s": 0.2
+    },
+    "detection": {
+        "_note": [
+            "v4 감지 기준 — 합성 100비행으로 정함. 실비행 로그로 재검증할 것.",
+            "flight_modes: 진동·예측 판정 비행모드 (0 Manual · 1 Auto · 2 Emergency)"
+        ],
+        "flight_modes": [
+            1
+        ],
+        "vibration_enabled": true,
+        "vibration_threshold": 2.5,
+        "vibration_window_s": 0.5,
+        "vibration_hold_s": 0.2,
+        "soc_enabled": true,
+        "soc_critical": 15.0,
+        "soc_low": 20.0,
+        "soc_hold_s": 1.0,
+        "soc_drop_pct": 20.0,
+        "soc_drop_window_s": 5.0
+    },
+    "route_monitor": {
+        "_note": [
+            "웨이포인트 경로 이탈. FC 0x18 미션(비행 전 수신) 또는 mission.json(폴백).",
+            "판정: Auto(1) 비행 중 경로까지 거리 > threshold_m 이 trigger_s 지속 → 경보·FC Byte9(auto_send.route)."
+        ],
+        "enabled": true,
+        "threshold_m": 20.0,
+        "clear_m": 15.0,
+        "trigger_s": 5.0,
+        "clear_s": 2.0,
+        "flight_modes": [
+            1
+        ],
+        "min_motor_pwm": 1,
+        "min_num_sv": 6,
+        "include_home": true,
+        "mode": "progress",
+        "settle_s": 2.0,
+        "capture_m": 5.0,
+        "jump_confirm_s": 0.5,
+        "require_crc": true,
+        "mission_file": "mission.json"
+    }
+}
