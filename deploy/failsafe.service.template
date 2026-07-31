@@ -1,0 +1,48 @@
+[Unit]
+# FC 텔레메트리 수집 · 이상감지 · 예측 파이프라인
+Description=FC Telemetry Failsafe (telemetry, anomaly detection, forecast)
+Documentation=file://__WORKDIR__/README.md file://__WORKDIR__/docs/시스템_동작_설명서.html
+
+# 네트워크가 올라온 뒤 시작한다. 단 InfluxDB 연결 실패는 치명적이지 않으므로
+# 네트워크가 없어도 수신·로컬저장은 정상 동작한다(Requires 가 아니라 Wants).
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# ⚠ WorkingDirectory 는 필수다.
+#   logs/fc_telemetry.log · data/ · config.json 이 모두 실행 위치 기준
+#   상대경로이므로, 이 값이 없으면 로그 파일 열기부터 실패한다.
+WorkingDirectory=__WORKDIR__
+
+User=__USER__
+# 시리얼 포트(/dev/ttyTHS1) 접근에 필요
+Group=dialout
+SupplementaryGroups=dialout
+
+# -u : 출력 버퍼링 해제. 없으면 journalctl 에 로그가 몰려서 늦게 나온다.
+ExecStart=/usr/bin/python3 -u main.py
+Environment=PYTHONUNBUFFERED=1
+
+# 터미널 화면 모니터는 TTY 가 없으면 자동으로 꺼진다(display_monitor.start).
+# headless 에서도 화면 출력을 보려면 아래 주석을 해제 — 단 journal 이 매우 커진다.
+#Environment=FC_FORCE_DISPLAY=1
+
+# 죽으면 5초 후 재시작. 다만 설정 오류로 즉시 죽는 경우 무한 재시작을 막는다.
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+# Ctrl+C 와 동일하게 정상 종료 경로를 타도록(SIGINT 핸들러가 등록돼 있다).
+# 이 경로로 종료하면 CSV flush 와 Parquet 변환, FC 에러 클리어가 수행된다.
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=failsafe
+
+[Install]
+WantedBy=multi-user.target
