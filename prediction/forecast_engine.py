@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""
+prediction/forecast_engine.py
+N초 후 신호값 예측 + Grafana 표시용 기록
+
+■ Grafana 에 "실측선 + 예측선"을 그리는 원리
+
+    t 시점에 t+H 값을 예측  ->  InfluxDB 에 timestamp = t+H 로 기록
+
+  그러면 Grafana 가 실측선 오른쪽으로 H초 뻗은 선을 알아서 그린다.
+  플러그인이 필요 없다.
+
+    measurement          시각      내용
+    fc_telemetry (기존)   t        실측값
+    fc_forecast           t + H    예측값        <- 미래 시각
+    fc_forecast_eval      t        예측 잔차     <- H초 전 예측 vs 현재 실측
+
+  ⚠ 대시보드 시간 범위를 반드시 미래까지 열어야 한다.
+     "to": "now"     -> 미래 점이 범위 밖이라 안 보인다
+     "to": "now+10s" -> 예측선이 보인다
+
+■ 단위 — 변환하지 않는다 (실측으로 확정)
+
+  config/field_definitions.py 는 acc_* 를 'g' 로 선언하지만 **실기 데이터는 m/s² 다.**
+  운영 InfluxDB 실측(2026-08-11): 정지 상태 |acc| = 9.824  <- 중력
+  즉 HILS 학습 데이터와 단위가 같아 변환이 필요 없다.
+
+  21개 피처 전부 단위가 일치한다(deg, deg/s, m, m/s, m/s², NED 부호 동일).
+
+■ ⚠ 현재 실기에서는 예측이 유효하지 않다
+
+  21개 피처 중 14개가 FC 미채움으로 항상 0 이다(실측 확인 — 아래 목록 기준. 기존 주석의 '10개'는 오기):
+    roll · pitch · yaw · roll_rate · pitch_rate · yaw_rate
+    gps_north_dist · gps_east_dist · gps_down_dist · target_x/y/z · target_alt · target_yaw
+  예측 타깃 4개 중 gps_north_dist 와 pitch 도 0 이다.
+
+  HILS README §2-1 이 "현행 FC 펌웨어가 이 필드들을 채우지 않아 내부 로그로
+  대체했다"고 적어둔 목록과 정확히 일치한다. 펌웨어가 채우기 전까지
+  예측선은 의미가 없다 — 코드 문제가 아니다.
+
+■ 예측 정확도 (HILS 실측, 학습 4비행 / 검증 2비행)
+
+    신호          0.1초    1초     2초     5초
+    위치 N/E     0.08 m   0.17 m  0.49 m  1.99 m   <- 5초까지 실용적
+    고도         0.21 m   0.29 m  0.12 m  0.14 m
+    기울기       0.17°    1.2°    1.5°    2.5°     <- 0.3초까지만 신뢰
+
+■ 자동 경보를 걸지 않는다
+
+  잔차 기반 자동 경보는 격자 탐색으로 검증했으나 실패했다
+  (오탐 0 설정에서 검출 1/13, RC_LOSS 0/3).
+  docs/safety_and_packet_design 계열 문서의 R7 항목 참조.
+  잔차는 "사람이 화면에서 보는" 지표로만 쓴다. 경보는 검증된 룰 모니터가 담당.
+"""
+
+import os
+import json
+import math
+import time
+import logging
+from collections import deque
+from typing import Any, Callable, Dict, List, Optional
+
+# ── 가속도 단위: 변환 불필요 ──────────────────────────────────────
+#
+# config/field_definitions.py 는 acc_* 를 'g' 로 선언하고 있지만,
+# **실기 데이터는 m/s² 다.** 운영 InfluxDB 실측(2026-08-11, 15,419 샘플):
+#
+#     정지 상태 acc_x=+0.001  acc_y=+0.001  acc_z=-9.824  ->  |acc| = 9.824
+#
+# 9.824 는 중력이다. 즉 선언이 틀렸고 실제 단위는 HILS 학습 데이터와 동일하다.
+# 따라서 변환이 필요 없다. (초기에 ×9.80665 를 넣었는데 그러면 96 m/s² 이 되어
+# 가속도 피처가 9.8배 부풀려진 채 모델에 들어간다)
+ACC_G_TO_MS2 = 1.0          # 하위 호환용으로 이름은 유지 — 변환하지 않는다
+ACC_FIELDS = ()             # 단위 변환 대상 없음
+
+FORECAST_MEASUREMENT = 'fc_forecast'
+EVAL_MEASUREMENT = 'fc_forecast_eval'
+
+
+class ForecastEngineV3:
+    """선형 예측 모델 실행 + InfluxDB 기록.
+
+    수신 콜백에서 직접 호출해도 되는 정도로 가볍다(곱셈 106회 × 타깃 수).
+    무거운 모델로 교체할 경우에는 큐 + 워커로 오프로드해야 한다
+    (docs/anomaly_ai_data_contract.md §1).
+    """
