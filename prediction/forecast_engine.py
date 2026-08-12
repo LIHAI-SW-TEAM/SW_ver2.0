@@ -85,3 +85,63 @@ class ForecastEngineV3:
     무거운 모델로 교체할 경우에는 큐 + 워커로 오프로드해야 한다
     (docs/anomaly_ai_data_contract.md §1).
     """
+
+    def __init__(self, model_path: str,
+                 write_hz: float = 10.0,
+                 trigger_message_id: int = 0x14,
+                 allowed_flight_modes=(2,),
+                 min_motor_pwm: int = 1,
+                 enabled: bool = True):
+        self.logger = logging.getLogger(__name__)
+        self.enabled = bool(enabled)
+        self.trigger_message_id = int(trigger_message_id)
+        self.allowed_flight_modes = tuple(allowed_flight_modes) if allowed_flight_modes else None
+        self.min_motor_pwm = int(min_motor_pwm)
+
+        self.model = None
+        self._load(model_path)
+        if self.model is None:
+            self.enabled = False
+            return
+
+        m = self.model
+        self.features: List[str] = m['features']
+        self.targets: List[str] = m['targets']
+        self.lags: List[int] = m['lags']
+        self.horizon_samples: int = m['horizon_samples']
+        self.coef: Dict[str, List[float]] = m['coefficients']
+        self.smooth_n: int = int(m.get('smooth_samples', 30))
+
+        self.horizon_s = self.horizon_samples / 100.0   # 모델은 100Hz 기준
+        self.n_feat = len(self.features)
+        self.max_lag = max(self.lags)
+
+        expected = self.n_feat * len(self.lags) + 1
+        for t, c in self.coef.items():
+            if len(c) != expected:
+                self.logger.error(
+                    f"모델 계수 길이 불일치({t}): {len(c)} != {expected} — 예측 비활성")
+                self.enabled = False
+                return
+
+        # 지연 피처용 링버퍼 (최근 max_lag+1 샘플)
+        self._hist: deque = deque(maxlen=self.max_lag + 1)
+        # 아직 실측이 도착하지 않은 예측: (평가시각, {타깃: 예측값})
+        self._pending: deque = deque()
+        # 잔차 평활용
+        self._resid_hist: Dict[str, deque] = {t: deque(maxlen=self.smooth_n)
+                                              for t in self.targets}
+
+        self._write_interval = 1.0 / write_hz if write_hz > 0 else 0.1
+        self._last_write = 0.0
+        self._rate_warned = False
+        self._last_ts: Optional[float] = None
+        # flight_mode 가 한 번이라도 0 이 아니었는가 (FC 미채움 판별용)
+        self._fm_populated = False
+
+        self.write_sink: Optional[Callable[[dict], None]] = None
+        self.stats = {'predictions': 0, 'written': 0, 'evaluated': 0, 'skipped_gate': 0}
+
+        self.logger.info(
+            f"예측 엔진 활성 — 지평 {self.horizon_s:.1f}s · 타깃 {len(self.targets)}개 "
+            f"({', '.join(self.targets)}) · 피처 {self.n_feat}×{len(self.lags)}")
