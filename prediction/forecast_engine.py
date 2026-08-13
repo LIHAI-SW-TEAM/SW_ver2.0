@@ -160,3 +160,55 @@ class ForecastEngineV3:
 
     def set_write_sink(self, sink: Callable[[dict], None]):
         self.write_sink = sink
+
+    # ── 게이팅 ──────────────────────────────────────────────────
+    def _gate_open(self, t) -> bool:
+        """미션 순항 구간(flight_mode == 2)에서만 예측선을 그린다.
+
+        모델이 미션 순항만 학습했으므로 다른 단계에서는 예측이 붕괴한다.
+        그 구간에 선을 그리면 화면 신뢰를 잃는다.
+
+        ⚠ freeze_monitor 는 게이트가 (1, 2) 인데 여기는 (2,) 다. 의도된 차이다.
+          동결 감지는 이륙·호버(mode 1) 중 고장도 잡아야 하므로 1 을 포함하고
+          (그렇지 않으면 frz_01 을 놓친다), 예측 모델은 mode 1 데이터를
+          학습한 적이 없다. mode 1 을 열면 고도 잔차가 0.1m -> 2.9m 로 악화된다
+          (이륙 중 고도가 0 -> -30m 로 급변하는 구간을 모델이 모른다).
+        """
+        if int(getattr(t, 'mot_1', 0)) < self.min_motor_pwm:
+            return False
+        if self.allowed_flight_modes is None:
+            return True
+
+        fm = getattr(t, 'flight_mode', None)
+        if fm is None:
+            return True
+        fm = int(fm)
+        if fm != 0:
+            self._fm_populated = True
+        if self._fm_populated:
+            # FC 가 필드를 채우고 있다 -> 엄격히 적용. 모드 0(비상)도 닫는다.
+            return fm in self.allowed_flight_modes
+        # FC 미채움(항상 0) -> 게이팅 불가. 예측선을 그리되 이·착륙 구간에서는
+        # 정확도가 낮다는 점을 화면 설명에 명시한다.
+        return True
+
+    # ── 피처 추출 ───────────────────────────────────────────────
+    def _snapshot(self, t) -> List[float]:
+        out = []
+        for f in self.features:
+            v = float(getattr(t, f, 0.0))
+            if f in ACC_FIELDS:
+                v *= ACC_G_TO_MS2        # g -> m/s² (모델 학습 단위)
+            out.append(v)
+        return out
+
+    def _design_row(self) -> Optional[List[float]]:
+        """지연 피처를 이어붙인 1행. 이력이 부족하면 None."""
+        if len(self._hist) < self.max_lag + 1:
+            return None
+        row: List[float] = []
+        n = len(self._hist)
+        for L in self.lags:
+            row.extend(self._hist[n - 1 - L])
+        row.append(1.0)                  # 절편
+        return row
