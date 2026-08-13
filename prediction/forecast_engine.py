@@ -145,3 +145,18 @@ class ForecastEngineV3:
         self.logger.info(
             f"예측 엔진 활성 — 지평 {self.horizon_s:.1f}s · 타깃 {len(self.targets)}개 "
             f"({', '.join(self.targets)}) · 피처 {self.n_feat}×{len(self.lags)}")
+
+    # ── 모델 로드 ───────────────────────────────────────────────
+    def _load(self, path: str):
+        if not os.path.exists(path):
+            self.logger.warning(f"예측 모델 파일 없음({path}) — 예측 비활성")
+            return
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                self.model = json.load(f)
+        except Exception as e:
+            self.logger.error(f"예측 모델 로드 실패: {e} — 예측 비활성")
+            self.model = None
+
+    def set_write_sink(self, sink: Callable[[dict], None]):
+        self.write_sink = sink
