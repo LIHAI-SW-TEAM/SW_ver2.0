@@ -212,3 +212,76 @@ class ForecastEngineV3:
             row.extend(self._hist[n - 1 - L])
         row.append(1.0)                  # 절편
         return row
+
+    # ── 메인 ────────────────────────────────────────────────────
+    def on_telemetry(self, telemetry, message_id: int, now: Optional[float] = None):
+        """수신 콜백에서 호출. trigger_message_id 에서만 1회 동작한다.
+
+        트리거를 0x14 로 두는 이유 — 21개 피처가 5개 메시지에 흩어져 있다.
+
+            0x10 roll·pitch·yaw·altitude·target_yaw·target_alt   (6개)
+            0x11 gps_*_dist                                      (3개)
+            0x12 roll/pitch/yaw_rate · acc_x/y/z                 (6개)
+            0x13 gps_*_speed                                     (3개)
+            0x14 target_x/y/z                                    (3개)
+
+        수신기는 공유 telemetry 객체에 마지막 값을 이월하므로(dense-but-stale),
+        마지막 필요 메시지인 0x14 에서 스냅샷을 떠야 21개가 모두 같은 패킷
+        주기의 값이 된다. 0x10 에서 트리거하면 나머지 15개가 한 주기(10ms)
+        이전 값이 되어, 학습 데이터(모든 열이 동시각)와 미세하게 어긋난다.
+
+        게이팅에 쓰는 mot_1(0x17)·flight_mode(0x16)는 한 주기 이전 값이지만
+        게이팅 목적에는 영향이 없다.
+        """
+        if not self.enabled or message_id != self.trigger_message_id:
+            return
+        now = time.time() if now is None else float(now)
+
+        # 샘플 주기 점검 — 모델은 100Hz 지연 구조를 전제한다
+        if self._last_ts is not None and not self._rate_warned:
+            dt = now - self._last_ts
+            if dt > 0 and not (0.008 <= dt <= 0.012):
+                self.logger.warning(
+                    f"예측 엔진: 샘플 주기 {dt*1000:.1f}ms — 모델은 10ms(100Hz) 전제. "
+                    f"지연 피처 의미가 달라져 정확도가 낮아진다. 재학습 권장.")
+                self._rate_warned = True
+        self._last_ts = now
+
+        # 1) 게이팅 — 구간 이탈 시 이력과 대기 예측을 버린다.
+        #
+        #    ⚠ 대기 예측을 "평가하고" 버리면 안 된다. 미션 종료 시점에는 최대
+        #    지평만큼(2초 = 200건) 대기 예측이 쌓여 있는데, 이를 한꺼번에 꺼내
+        #    착륙 시작 시점의 실측 하나와 비교하면 잔차가 크게 부풀려진다.
+        #    (실측: 고도 평균 잔차가 0.1m -> 2.9m 로 왜곡)
+        #    공정히 평가할 수 없는 예측이므로 폐기가 맞다.
+        if not self._gate_open(telemetry):
+            self._hist.clear()
+            self._pending.clear()
+            self.stats['skipped_gate'] += 1
+            return
+
+        # 2) 지난 예측을 실측과 대조 (게이팅 열린 구간에서만)
+        self._evaluate_pending(telemetry, now)
+
+        # 3) 이력 적재 후 예측
+        self._hist.append(self._snapshot(telemetry))
+        row = self._design_row()
+        if row is None:
+            return
+
+        preds = {}
+        for tgt in self.targets:
+            c = self.coef[tgt]
+            preds[tgt] = sum(a * b for a, b in zip(row, c))
+        self.stats['predictions'] += 1
+
+        eval_at = now + self.horizon_s
+        self._pending.append((eval_at, preds))
+
+        # 4) 기록 (쓰로틀) — timestamp 는 미래 시각
+        if now - self._last_write >= self._write_interval:
+            self._last_write = now
+            self._write(FORECAST_MEASUREMENT,
+                        {f'pred_{k}': float(v) for k, v in preds.items()},
+                        eval_at)
+            self.stats['written'] += 1
