@@ -285,3 +285,56 @@ class ForecastEngineV3:
                         {f'pred_{k}': float(v) for k, v in preds.items()},
                         eval_at)
             self.stats['written'] += 1
+
+    def _evaluate_pending(self, telemetry, now: float):
+        """평가 시각이 된 예측을 꺼내 실측과 비교하고 잔차를 기록."""
+        wrote = False
+        fields: Dict[str, float] = {}
+        while self._pending and self._pending[0][0] <= now:
+            _, preds = self._pending.popleft()
+            for tgt, pv in preds.items():
+                actual = float(getattr(telemetry, tgt, 0.0))
+                r = abs(pv - actual)
+                self._resid_hist[tgt].append(r)
+                h = self._resid_hist[tgt]
+                fields[f'resid_{tgt}'] = r
+                fields[f'resid_{tgt}_smooth'] = sum(h) / len(h)
+            wrote = True
+            self.stats['evaluated'] += 1
+        if wrote and fields and (now - self._last_write >= self._write_interval):
+            self._write(EVAL_MEASUREMENT, fields, now)
+
+    def _write(self, measurement: str, fields: Dict[str, float], when_s: float):
+        if self.write_sink is None or not fields:
+            return
+        try:
+            self.write_sink({
+                'measurement': measurement,
+                'fields': fields,
+                'time': int(when_s * 1e9),
+                'horizon_s': self.horizon_s,
+            })
+        except Exception as e:
+            self.logger.error(f"예측 기록 실패({measurement}): {e}")
+
+    def get_stats(self) -> Dict[str, Any]:
+        s = dict(self.stats)
+        s['enabled'] = self.enabled
+        s['horizon_s'] = getattr(self, 'horizon_s', 0.0)
+        s['pending'] = len(self._pending) if self.enabled else 0
+        return s
+
+
+# ══════════════════════════════════════════════════════════════════
+#  v4 — 다중 지평(1 s · 2 s) · 신뢰구간 · 표준화 · 변환 피처
+# ══════════════════════════════════════════════════════════════════
+
+class ForecastEngineV4:
+    """tools/train_forecast_v4.py 가 만든 모델(version 4) 실행.
+
+    InfluxDB 기록 (지평마다 tag horizon_s)
+      fc_forecast       t+h 시각   pred_<타깃> · pred_<타깃>_lo · pred_<타깃>_hi   ← 예측선 + 신뢰구간 띠
+      fc_forecast_eval  t 시각     resid_<타깃> (h 초 전 예측 − 현재 실측)        ← 참고 지표 (경보 없음)
+    게이트: 아밍 + 비행모드 Auto(1). 게이트가 닫히면 이력·대기 예측을 버린다(예측선이 끊긴다 =
+    "예측 유효하지 않음"). forecast_valid 로 상태를 알린다(main 이 fc_telemetry 에 싣는다).
+    """
