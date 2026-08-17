@@ -390,3 +390,63 @@ class ForecastEngineV4:
         if self.allowed_flight_modes is None:
             return True
         return int(getattr(t, 'flight_mode', 0)) in self.allowed_flight_modes
+
+    def _snapshot(self, t) -> List[float]:
+        out = []
+        for spec in self.features:
+            if ':' in spec:
+                fn, f = spec.split(':', 1)
+                v = math.radians(float(getattr(t, f, 0.0)))
+                out.append(math.sin(v) if fn == 'sin' else math.cos(v))
+            else:
+                out.append(float(getattr(t, spec, 0.0)))
+        return out
+
+    def on_telemetry(self, telemetry, message_id: int, now: Optional[float] = None):
+        if not self.enabled or message_id != self.trigger_message_id:
+            return
+        now = time.time() if now is None else float(now)
+        if self._last_ts is not None and not self._rate_warned:
+            dt = now - self._last_ts
+            if dt > 0 and not (0.5 * self.period_s <= dt <= 1.5 * self.period_s):
+                self.logger.warning(f"예측 엔진: 샘플 주기 {dt * 1000:.1f} ms — 모델은 "
+                                    f"{self.period_s * 1000:.0f} ms 전제. 지연 피처 의미가 달라진다.")
+                self._rate_warned = True
+        gap = self._last_ts is not None and now - self._last_ts > 5 * self.period_s
+        self._last_ts = now
+        if not self._gate_open(telemetry) or gap:
+            self._hist.clear()
+            for q in self._pending.values():
+                q.clear()
+            self.valid = False
+            self.stats['skipped_gate'] += 1
+            return
+        self._evaluate(telemetry, now)
+        self._hist.append(self._snapshot(telemetry))
+        if len(self._hist) < self.max_lag + 1:
+            self.valid = False
+            return
+        self.valid = True
+        n = len(self._hist)
+        raw = []
+        for L in self.lags:
+            raw.extend(self._hist[n - 1 - L])
+        write = now - self._last_write >= self._write_interval
+        for h, hm in self.horizons.items():
+            mu, sd = hm['mu'], hm['sd']
+            x = [(v - m) / s for v, m, s in zip(raw, mu, sd)] + [1.0]
+            preds = {}
+            for tg, (c, iv) in hm['targets'].items():
+                preds[tg] = (sum(a * b for a, b in zip(x, c)), iv)
+            self.stats['predictions'] += 1
+            self._pending[h].append((now + h, {k: v[0] for k, v in preds.items()}))
+            if write:
+                fields = {}
+                for tg, (pv, (lo, hi)) in preds.items():
+                    fields[f'pred_{tg}'] = float(pv)
+                    fields[f'pred_{tg}_lo'] = float(pv + lo)       # 잔차 = 실측 − 예측 → 실측 구간
+                    fields[f'pred_{tg}_hi'] = float(pv + hi)
+                self._write(FORECAST_MEASUREMENT, fields, now + h, h)
+                self.stats['written'] += 1
+        if write:
+            self._last_write = now
