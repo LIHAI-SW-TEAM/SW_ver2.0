@@ -338,3 +338,55 @@ class ForecastEngineV4:
     게이트: 아밍 + 비행모드 Auto(1). 게이트가 닫히면 이력·대기 예측을 버린다(예측선이 끊긴다 =
     "예측 유효하지 않음"). forecast_valid 로 상태를 알린다(main 이 fc_telemetry 에 싣는다).
     """
+
+    def __init__(self, model: dict, write_hz: float = 10.0, allowed_flight_modes=None,
+                 min_motor_pwm: int = 1, enabled: bool = True):
+        self.logger = logging.getLogger(__name__)
+        self.enabled = bool(enabled)
+        self.model = model
+        self.features: List[str] = model['features']
+        self.targets: List[str] = model['targets']
+        self.lags: List[int] = model['lags']
+        self.max_lag = max(self.lags)
+        self.trigger_message_id = int(model.get('trigger_message_id', 0x14))
+        modes = allowed_flight_modes if allowed_flight_modes is not None else model.get('gate_flight_modes', [1])
+        self.allowed_flight_modes = tuple(modes) if modes else None
+        self.min_motor_pwm = int(min_motor_pwm)
+        self.period_s = float(model.get('sample_period_s', 0.01))
+        self.horizons = {}
+        n_in = len(self.features) * len(self.lags)
+        for hk, h in sorted(model['horizons'].items(), key=lambda kv: float(kv[0])):
+            mu, sd = h['norm_mean'], h['norm_std']
+            if len(mu) != n_in or len(sd) != n_in:
+                raise ValueError(f"지평 {hk}: 정규화 길이 {len(mu)} != {n_in}")
+            tg = {}
+            for t in self.targets:
+                c = h['targets'][t]['coefficients']
+                if len(c) != n_in + 1:
+                    raise ValueError(f"지평 {hk} {t}: 계수 {len(c)} != {n_in + 1}")
+                tg[t] = (c, h['targets'][t]['interval'])
+            self.horizons[float(hk)] = {'mu': mu, 'sd': sd, 'targets': tg, 'samples': int(h['samples'])}
+        self.horizon_s = max(self.horizons)                      # v3 호환 (대표 지평)
+        self._hist: deque = deque(maxlen=self.max_lag + 1)
+        self._pending: Dict[float, deque] = {h: deque() for h in self.horizons}
+        self._write_interval = 1.0 / write_hz if write_hz > 0 else 0.1
+        self._last_write = -1e9
+        self._last_ts: Optional[float] = None
+        self._rate_warned = False
+        self.valid = False
+        self.write_sink: Optional[Callable[[dict], None]] = None
+        self.stats = {'predictions': 0, 'written': 0, 'evaluated': 0, 'skipped_gate': 0}
+        self.logger.info(
+            f"예측 엔진 v4 — 지평 {', '.join(f'{h:g}s' for h in self.horizons)} · 타깃 {len(self.targets)}개 "
+            f"({', '.join(self.targets)}) · 피처 {len(self.features)}×{len(self.lags)} · 신뢰구간 "
+            f"{model.get('interval', {}).get('lo_quantile', '?')}–{model.get('interval', {}).get('hi_quantile', '?')}%")
+
+    def set_write_sink(self, sink):
+        self.write_sink = sink
+
+    def _gate_open(self, t) -> bool:
+        if int(getattr(t, 'mot_1', 0)) < self.min_motor_pwm:
+            return False
+        if self.allowed_flight_modes is None:
+            return True
+        return int(getattr(t, 'flight_mode', 0)) in self.allowed_flight_modes
