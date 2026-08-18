@@ -1,0 +1,1766 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100,
+      "panels": [],
+      "title": "🚨 FAILSAFE STATUS (threshold 기반 · 실시간)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "배터리 위험: voltage < 76.8V (10% SOC, 코드 BATTERY_CRITICAL 임계값). 데이터 없거나 0V면 판정 제외.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "✅ 정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "🔴 CRITICAL",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "Battery Critical"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "id": 101,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"voltage\")\n  |> last()\n  |> map(fn: (r) => ({ r with _value: if r._value > 0.0 and r._value < 76.8 then 1.0 else 0.0 }))"
+        }
+      ],
+      "title": "🔋 Battery Critical",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "배터리 저전압: voltage < 79.2V (20% SOC, 코드 BATTERY_LOW 임계값).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "✅ 정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "🟡 LOW",
+                  "color": "yellow",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "Battery Low"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "id": 102,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"voltage\")\n  |> last()\n  |> map(fn: (r) => ({ r with _value: if r._value > 0.0 and r._value < 79.2 then 1.0 else 0.0 }))"
+        }
+      ],
+      "title": "🔋 Battery Low",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "GPS 상실: gps_num_sv < 6 (코드 GPS_ERROR 임계값).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "✅ 정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "🔴 GPS LOSS",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "GPS Failsafe"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "id": 103,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"gps_num_sv\")\n  |> last()\n  |> map(fn: (r) => ({ r with _value: if r._value < 6.0 then 1.0 else 0.0 }))"
+        }
+      ],
+      "title": "📡 GPS Failsafe",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "IMU 이상: sqrt(acc_x^2+acc_y^2+acc_z^2) > 3.0g (코드 IMU_ERROR 임계값).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "✅ 정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "🟠 IMU",
+                  "color": "orange",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "IMU Anomaly"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "id": 104,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"math\"\nfrom(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"acc_x\" or r[\"_field\"] == \"acc_y\" or r[\"_field\"] == \"acc_z\")\n  |> last()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({ _time: r._time, _value: if math.sqrt(x: r.acc_x * r.acc_x + r.acc_y * r.acc_y + r.acc_z * r.acc_z) > 3.0 then 1.0 else 0.0 }))"
+        }
+      ],
+      "title": "🌀 IMU Anomaly",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "RC 두절: rc_status == 0. (코드상 RC_ERROR는 enabled=False — 표시용) 0x16 상태 메시지 필요.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "🔴 RC LOSS",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "✅ 연결",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "RC Link"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "id": 105,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"rc_status\")\n  |> last()"
+        }
+      ],
+      "title": "🎮 RC Link",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "모터 불균형: max(mot_1..6) - min(mot_1..6) >= 100us. (코드상 MOTOR_ERROR는 enabled=False — 표시용)",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "✅ 정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "🟣 IMBALANCE",
+                  "color": "purple",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "purple",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "Motor Imbalance"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "id": 106,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] =~ /^mot_[1-6]$/)\n  |> last()\n  |> group()\n  |> reduce(identity: {mx: 0.0, mn: 100000.0}, fn: (r, accumulator) => ({ mx: if r._value > accumulator.mx then r._value else accumulator.mx, mn: if r._value < accumulator.mn then r._value else accumulator.mn }))\n  |> map(fn: (r) => ({ _value: if (r.mx - r.mn) >= 100.0 then 1.0 else 0.0 }))"
+        }
+      ],
+      "title": "⚙️ Motor Imbalance",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "각 failsafe 조건의 시간별 상태 (threshold 기반, 순간값). 빨강=발동, 초록=정상.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "FAILSAFE",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 107,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "mergeValues": true,
+        "rowHeight": 0.9,
+        "showValue": "never",
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"voltage\")\n  |> aggregateWindow(every: 2s, fn: last, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _value: if r._value > 0.0 and r._value < 76.8 then 1.0 else 0.0, _field: \"BATTERY_CRITICAL\" }))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "B",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"voltage\")\n  |> aggregateWindow(every: 2s, fn: last, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _value: if r._value > 0.0 and r._value < 79.2 then 1.0 else 0.0, _field: \"BATTERY_LOW\" }))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "C",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"gps_num_sv\")\n  |> aggregateWindow(every: 2s, fn: last, createEmpty: false)\n  |> map(fn: (r) => ({ _time: r._time, _value: if r._value < 6.0 then 1.0 else 0.0, _field: \"GPS_LOSS\" }))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "D",
+          "query": "import \"math\"\nfrom(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"acc_x\" or r[\"_field\"] == \"acc_y\" or r[\"_field\"] == \"acc_z\")\n  |> aggregateWindow(every: 2s, fn: last, createEmpty: false)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({ _time: r._time, _value: if math.sqrt(x: r.acc_x * r.acc_x + r.acc_y * r.acc_y + r.acc_z * r.acc_z) > 3.0 then 1.0 else 0.0, _field: \"IMU_ANOMALY\" }))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "title": "Failsafe Timeline",
+      "type": "state-timeline"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "id": 110,
+      "panels": [],
+      "title": "🔋 Battery (24S)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 1,
+          "mappings": [],
+          "max": 105,
+          "min": 60,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-red",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 72
+              },
+              {
+                "color": "orange",
+                "value": 76.8
+              },
+              {
+                "color": "yellow",
+                "value": 79.2
+              },
+              {
+                "color": "green",
+                "value": 84
+              }
+            ]
+          },
+          "unit": "volt",
+          "displayName": "Voltage"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 0,
+        "y": 14
+      },
+      "id": 111,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"voltage\")\n  |> last()"
+        }
+      ],
+      "title": "Battery Voltage",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "yellow",
+                "value": 20
+              },
+              {
+                "color": "green",
+                "value": 40
+              }
+            ]
+          },
+          "unit": "percent",
+          "displayName": "SOC"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 6,
+        "y": 14
+      },
+      "id": 112,
+      "options": {
+        "displayMode": "gradient",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true,
+        "valueMode": "color"
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"soc\")\n  |> last()"
+        }
+      ],
+      "title": "Battery SOC",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "voltage"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "volt"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "current"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "amp"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "temperature"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "celsius"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "id": 113,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"voltage\" or r[\"_field\"] == \"current\" or r[\"_field\"] == \"temperature\")\n  |> aggregateWindow(every: 2s, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "title": "Battery Trend (Voltage / Current / Temp)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "id": 130,
+      "panels": [],
+      "title": "🎮 System Status",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "yellow",
+                "value": 6
+              },
+              {
+                "color": "green",
+                "value": 8
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "GPS Satellites"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 0,
+        "y": 22
+      },
+      "id": 131,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"gps_num_sv\")\n  |> last()"
+        }
+      ],
+      "title": "GPS Satellites",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "IMU 가속도 크기 sqrt(ax^2+ay^2+az^2). 3.0g 초과 시 빨강.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 2.5
+              },
+              {
+                "color": "red",
+                "value": 3.0
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "IMU |acc| (g)"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 4,
+        "y": 22
+      },
+      "id": 132,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"math\"\nfrom(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"acc_x\" or r[\"_field\"] == \"acc_y\" or r[\"_field\"] == \"acc_z\")\n  |> last()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({ _time: r._time, _value: math.sqrt(x: r.acc_x * r.acc_x + r.acc_y * r.acc_y + r.acc_z * r.acc_z) }))"
+        }
+      ],
+      "title": "IMU |acc| (g)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 0,
+                  "text": "OFF"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 1,
+                  "text": "ON"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "GCS Status"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 8,
+        "y": 22
+      },
+      "id": 133,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"gcs_status\")\n  |> last()"
+        }
+      ],
+      "title": "GCS Status",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 0,
+                  "text": "DISCONN"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 1,
+                  "text": "CONNECTED"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "RC Status"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 12,
+        "y": 22
+      },
+      "id": 134,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"rc_status\")\n  |> last()"
+        }
+      ],
+      "title": "RC Status",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "color": "blue",
+                  "index": 0,
+                  "text": "MANUAL"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 1,
+                  "text": "AUTO"
+                },
+                "2": {
+                  "color": "orange",
+                  "index": 2,
+                  "text": "GUIDED"
+                },
+                "3": {
+                  "color": "red",
+                  "index": 3,
+                  "text": "RTL"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "Flight Mode"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 16,
+        "y": 22
+      },
+      "id": 135,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"flight_mode\")\n  |> last()"
+        }
+      ],
+      "title": "Flight Mode",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "온도(°C)",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 20
+              },
+              {
+                "color": "yellow",
+                "value": 40
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          },
+          "unit": "celsius",
+          "displayName": "Temperature"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 22
+      },
+      "id": 136,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"temperature\")\n  |> last()"
+        }
+      ],
+      "title": "Battery Temp",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "id": 120,
+      "panels": [],
+      "title": "📍 Position & Attitude",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "id": 121,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "Layer 0",
+          "type": "default"
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showDebug": false,
+          "showMeasure": false,
+          "showScale": false,
+          "showZoom": true
+        },
+        "layers": [
+          {
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "fixed": "dark-green"
+                },
+                "opacity": 0.5,
+                "size": {
+                  "fixed": 5,
+                  "max": 15,
+                  "min": 2
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/plane.svg",
+                  "mode": "fixed"
+                }
+              }
+            },
+            "location": {
+              "mode": "auto"
+            },
+            "name": "Drone Position",
+            "opacity": 0.6,
+            "tooltip": true,
+            "type": "markers"
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        },
+        "view": {
+          "allLayers": true,
+          "id": "fit",
+          "lat": 0,
+          "lon": 0,
+          "zoom": 15
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"latitude\" or r[\"_field\"] == \"longitude\")\n  |> aggregateWindow(every: 3s, fn: last, createEmpty: false)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.latitude and exists r.longitude)\n  |> filter(fn: (r) => r.latitude != 0.0 and r.longitude != 0.0)\n  |> map(fn: (r) => ({ _time: r._time, latitude: r.latitude, longitude: r.longitude, drone_id: r.drone_id }))"
+        }
+      ],
+      "title": "Drone Position & Flight Path",
+      "type": "geomap"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "id": 122,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] =~ /^(target_[xyz]|gps_(north|east|down)_dist)$/)\n  |> aggregateWindow(every: 1s, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "title": "Position: Target vs Actual",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "id": 123,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] =~ /^(roll|pitch|yaw|target_roll|target_pitch|target_yaw)$/)\n  |> aggregateWindow(every: 1s, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "title": "Attitude: Target vs Actual",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "lengthm",
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
+      "id": 124,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] =~ /^(altitude|target_alt)$/)\n  |> aggregateWindow(every: 1s, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "title": "Altitude (Current vs Target)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "id": 125,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] =~ /^acc_(x|y|z)$/)\n  |> aggregateWindow(every: 500ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "title": "Accelerometer (X/Y/Z)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "description": "모터 PWM 6채널 (us). 편차 100us 이상이면 위 Motor Imbalance 패널이 발동.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-GrYlRd"
+          },
+          "mappings": [],
+          "max": 2000,
+          "min": 1000,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "${__field.labels._field}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "id": 126,
+      "options": {
+        "displayMode": "gradient",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true,
+        "valueMode": "color"
+      },
+      "pluginVersion": "12.1.1",
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: -10s)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] =~ /^mot_[1-6]$/)\n  |> last()\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "title": "Motor PWM Outputs",
+      "type": "bargauge"
+    }
+  ],
+  "preload": false,
+  "refresh": "2s",
+  "schemaVersion": 41,
+  "tags": [
+    "fc",
+    "telemetry",
+    "failsafe",
+    "threshold",
+    "real-fc"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "FC Telemetry - Real FC + Failsafe (Threshold-based)",
+  "uid": "fc-telemetry-failsafe",
+  "version": 1,
+  "weekStart": ""
+}
