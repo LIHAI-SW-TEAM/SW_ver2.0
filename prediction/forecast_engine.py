@@ -450,3 +450,53 @@ class ForecastEngineV4:
                 self.stats['written'] += 1
         if write:
             self._last_write = now
+
+    def _evaluate(self, telemetry, now: float):
+        for h, q in self._pending.items():
+            fields = {}
+            while q and q[0][0] <= now:
+                _, preds = q.popleft()
+                for tg, pv in preds.items():
+                    fields[f'resid_{tg}'] = float(pv - float(getattr(telemetry, tg, 0.0)))
+                self.stats['evaluated'] += 1
+            if fields and now - self._last_write >= self._write_interval:
+                self._write(EVAL_MEASUREMENT, fields, now, h)
+
+    def _write(self, measurement, fields, when_s, horizon):
+        if self.write_sink is None:
+            return
+        try:
+            self.write_sink({'measurement': measurement, 'fields': fields,
+                             'time': int(when_s * 1e9), 'horizon_s': float(horizon)})
+        except Exception as e:
+            self.logger.error(f"예측 기록 실패({measurement}): {e}")
+
+    def get_stats(self) -> Dict[str, Any]:
+        s = dict(self.stats)
+        s.update({'enabled': self.enabled, 'valid': self.valid, 'horizons': sorted(self.horizons),
+                  'pending': sum(len(q) for q in self._pending.values())})
+        return s
+
+
+def ForecastEngine(model_path: str, write_hz: float = 10.0, allowed_flight_modes=None, **kw):
+    """모델 파일 버전에 맞는 엔진을 만든다. v4(다중 지평) / v3(HILS 2 s 단일 지평).
+
+    모델이 없거나 잘못되면 v3 엔진(비활성)을 돌려준다 — 호출부는 enabled 만 보면 된다.
+    """
+    model = None
+    if os.path.exists(model_path):
+        try:
+            with open(model_path, 'r', encoding='utf-8') as f:
+                model = json.load(f)
+        except Exception:
+            model = None
+    if model and int(model.get('version', 3)) >= 4:
+        try:
+            return ForecastEngineV4(model, write_hz=write_hz, allowed_flight_modes=allowed_flight_modes, **kw)
+        except Exception as e:
+            logging.getLogger(__name__).error(f"예측 모델 v4 로드 실패: {e} — 예측 비활성")
+            return ForecastEngineV3('/nonexistent', write_hz=write_hz)
+    args = dict(kw)
+    if allowed_flight_modes is not None:
+        args['allowed_flight_modes'] = allowed_flight_modes
+    return ForecastEngineV3(model_path, write_hz=write_hz, **args)
