@@ -67,3 +67,63 @@ def q_actual(field, every="500ms"):
             f'  |> filter(fn: (r) => r["drone_id"] == "{DRONE}")\n'
             f'  |> filter(fn: (r) => r["_field"] == "{field}")\n'
             f'  |> aggregateWindow(every: {every}, fn: last, createEmpty: false)')
+
+
+def q_forecast(field, every="500ms"):
+    """예측 — stop 을 v.timeRangeStop 으로 두어야 미래 점이 포함된다."""
+    return (f'from(bucket: "{BUCKET}")\n'
+            f'  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n'
+            f'  |> filter(fn: (r) => r["_measurement"] == "{MEAS_FORECAST}")\n'
+            f'  |> filter(fn: (r) => r["drone_id"] == "{DRONE}")\n'
+            f'  |> filter(fn: (r) => r["_field"] == "pred_{field}")\n'
+            f'  |> aggregateWindow(every: {every}, fn: last, createEmpty: false)')
+
+
+def q_resid():
+    fields = ("gps_north_dist", "gps_east_dist", "altitude", "pitch")
+    pat = "|".join(f"resid_{f}_smooth" for f in fields)
+    return (f'from(bucket: "{BUCKET}")\n'
+            f'  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n'
+            f'  |> filter(fn: (r) => r["_measurement"] == "{MEAS_EVAL}")\n'
+            f'  |> filter(fn: (r) => r["drone_id"] == "{DRONE}")\n'
+            f'  |> filter(fn: (r) => r["_field"] =~ /^({pat})$/)\n'
+            f'  |> aggregateWindow(every: 1s, fn: max, createEmpty: false)')
+
+
+def q_freeze():
+    return (f'from(bucket: "{BUCKET}")\n'
+            f'  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n'
+            f'  |> filter(fn: (r) => r["_measurement"] == "{MEAS_ALERT}")\n'
+            f'  |> filter(fn: (r) => r["drone_id"] == "{DRONE}")\n'
+            f'  |> filter(fn: (r) => r["_field"] == "active")\n'
+            f'  |> filter(fn: (r) => r["alert_type"] =~ /^sensor_freeze/)\n'
+            f'  |> aggregateWindow(every: 1s, fn: max, createEmpty: false)')
+
+
+# ── 패널 조각 ─────────────────────────────────────────────────────
+TS_CUSTOM = {
+    "axisBorderShow": False, "axisCenteredZero": False, "axisColorMode": "text",
+    "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0,
+    "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 0,
+    "gradientMode": "none",
+    "hideFrom": {"legend": False, "tooltip": False, "viz": False},
+    "insertNulls": False, "lineInterpolation": "linear", "lineWidth": 2,
+    "pointSize": 5, "scaleDistribution": {"type": "linear"},
+    "showPoints": "never", "spanNulls": True,
+    "stacking": {"group": "A", "mode": "none"},
+    "thresholdsStyle": {"mode": "off"},
+}
+THRESH = {"mode": "absolute", "steps": [{"color": "green", "value": 0}]}
+
+
+def pred_override(field):
+    """예측 계열만 주황 점선으로."""
+    return {
+        "matcher": {"id": "byName", "options": f"pred_{field}"},
+        "properties": [
+            {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 6]}},
+            {"id": "custom.lineWidth", "value": 2},
+            {"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}},
+            {"id": "displayName", "value": f"예측 (+{HORIZON:g}s)"},
+        ],
+    }
