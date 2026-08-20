@@ -161,3 +161,96 @@ def ts_panel(pid, title, desc, x, y, w, h, targets, unit, overrides):
             "tooltip": {"hideZeros": False, "mode": "multi", "sort": "none"},
         },
     }
+
+
+def build_panels(start_id, start_y):
+    pid = start_id
+    y = start_y
+    out = []
+
+    def nid():
+        nonlocal pid
+        pid += 1
+        return pid - 1
+
+    # ── row 헤더
+    out.append({
+        "id": nid(), "type": "row", "title": f"🔮 예측선 (실측 vs {HORIZON:g}초 후)",
+        MARKER: True, "collapsed": False, "panels": [],
+        "gridPos": {"h": 1, "w": 24, "x": 0, "y": y},
+    })
+    y += 1
+
+    # ── 실측 vs 예측 3개
+    specs = [
+        ("위치 북(N) — 실측 vs 예측", "gps_north_dist", "lengthm", 0, 12,
+         "2초 예측 오차 실측 0.48m(검증비행). 두 선이 벌어지면 이상 신호. "
+         "예측선은 미션 구간에서만 그려진다."),
+        ("위치 동(E) — 실측 vs 예측", "gps_east_dist", "lengthm", 12, 12,
+         "2초 예측 오차 실측 0.15m."),
+        ("고도 — 실측 vs 예측", "altitude", "lengthm", 0, 12,
+         "NED 기준이므로 음수가 상승. 2초 예측 오차 실측 0.11m."),
+    ]
+    for i, (title, fld, unit, x, w, desc) in enumerate(specs):
+        out.append(ts_panel(
+            nid(), title, desc, x, y, w, 8,
+            [{"refId": "A", "query": q_actual(fld)},
+             {"refId": "B", "hide": False, "query": q_forecast(fld)}],
+            unit, [pred_override(fld), actual_override(fld)]))
+        if i == 1:
+            y += 8            # 두 개 나란히 배치한 뒤 다음 줄로
+
+    # ── 잔차 (고도 패널 옆)
+    out.append(ts_panel(
+        nid(), "예측 잔차 |실측 − 예측| (평활 0.3s)",
+        "사람이 보는 참고 지표. 자동 경보는 걸지 않는다 — 잔차 임계 경보는 "
+        "격자탐색으로 검증했으나 실패했다(오탐 0 설정에서 검출 1/13). "
+        "경보는 룰 모니터가 담당한다.",
+        12, y, 12, 8,
+        [{"refId": "A", "query": q_resid()}], "none", []))
+    y += 8
+
+    # ── 센서 동결 타임라인
+    out.append({
+        "id": nid(), "type": "state-timeline", MARKER: True,
+        "title": "센서 동결 경보 (R5) — GPS / IMU",
+        "description": ("HILS 실측: GPS 상실 검출 0.00초(기존 FC 1.00초), "
+                        "센서 동결 0.19초(기존 FC 0.34초), 정상비행 오탐 0/6. "
+                        "measurement=fc_alerts, alert_type=sensor_freeze_*"),
+        "datasource": ds(), "pluginVersion": PLUGIN_VER,
+        "gridPos": {"h": 6, "w": 24, "x": 0, "y": y},
+        "targets": [{"refId": "A", "query": q_freeze()}],
+        "fieldConfig": {
+            "defaults": {
+                "color": {"mode": "thresholds"},
+                "custom": {"fillOpacity": 80, "lineWidth": 0,
+                           "hideFrom": {"legend": False, "tooltip": False, "viz": False},
+                           "insertNulls": False, "spanNulls": False},
+                "mappings": [{"type": "value", "options": {
+                    "0": {"color": "green", "index": 0, "text": "정상"},
+                    "1": {"color": "red", "index": 1, "text": "동결 감지"}}}],
+                "thresholds": {"mode": "absolute", "steps": [
+                    {"color": "green", "value": 0},
+                    {"color": "red", "value": 1}]},
+            },
+            "overrides": [],
+        },
+        "options": {
+            "alignValue": "left", "mergeValues": True, "rowHeight": 0.9,
+            "showValue": "never",
+            "legend": {"displayMode": "list", "placement": "bottom",
+                       "showLegend": True},
+            "tooltip": {"hideZeros": False, "mode": "single", "sort": "none"},
+        },
+    })
+    return out
+
+
+# ── 주입 ──────────────────────────────────────────────────────────
+def collect_ids(panels):
+    ids = []
+    for p in panels:
+        if isinstance(p.get('id'), int):
+            ids.append(p['id'])
+        ids.extend(collect_ids(p.get('panels', []) or []))
+    return ids
