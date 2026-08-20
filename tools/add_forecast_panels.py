@@ -127,3 +127,37 @@ def pred_override(field):
             {"id": "displayName", "value": f"예측 (+{HORIZON:g}s)"},
         ],
     }
+
+
+def actual_override(field):
+    return {
+        "matcher": {"id": "byName", "options": field},
+        "properties": [
+            {"id": "color", "value": {"mode": "fixed", "fixedColor": "text"}},
+            {"id": "displayName", "value": "실측"},
+        ],
+    }
+
+
+def ts_panel(pid, title, desc, x, y, w, h, targets, unit, overrides):
+    return {
+        "id": pid, "type": "timeseries", "title": title, "description": desc,
+        MARKER: True,
+        "datasource": ds(), "pluginVersion": PLUGIN_VER,
+        "gridPos": {"h": h, "w": w, "x": x, "y": y},
+        "targets": targets,
+        "fieldConfig": {
+            "defaults": {
+                "color": {"mode": "palette-classic"},
+                "custom": copy.deepcopy(TS_CUSTOM),
+                "mappings": [], "thresholds": copy.deepcopy(THRESH),
+                "unit": unit,
+            },
+            "overrides": overrides,
+        },
+        "options": {
+            "legend": {"calcs": ["lastNotNull"], "displayMode": "list",
+                       "placement": "bottom", "showLegend": True},
+            "tooltip": {"hideZeros": False, "mode": "multi", "sort": "none"},
+        },
+    }
