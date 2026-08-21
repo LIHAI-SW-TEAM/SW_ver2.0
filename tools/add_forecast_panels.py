@@ -254,3 +254,73 @@ def collect_ids(panels):
             ids.append(p['id'])
         ids.extend(collect_ids(p.get('panels', []) or []))
     return ids
+
+
+def bottom_y(panels):
+    b = 0
+    for p in panels:
+        g = p.get('gridPos') or {}
+        b = max(b, int(g.get('y', 0)) + int(g.get('h', 0)))
+        for c in (p.get('panels') or []):
+            g2 = c.get('gridPos') or {}
+            b = max(b, int(g2.get('y', 0)) + int(g2.get('h', 0)))
+    return b
+
+
+def inject(dash):
+    d = copy.deepcopy(dash)
+    panels = d.get('panels', [])
+
+    # 멱등성 — 기존 주입 패널 제거
+    removed = len([p for p in panels if p.get(MARKER)])
+    panels = [p for p in panels if not p.get(MARKER)]
+
+    start_id = max(collect_ids(panels) + [0]) + 1
+    start_y = bottom_y(panels)
+    new = build_panels(start_id, start_y)
+    d['panels'] = panels + new
+
+    # 예측점은 now 이후에 있다 — 반드시 미래까지 열어야 한다
+    old_to = (d.get('time') or {}).get('to')
+    d.setdefault('time', {})
+    d['time']['to'] = 'now+10s'
+    d['time'].setdefault('from', 'now-5m')
+
+    # 커서 동기화(패널 간 시각 비교에 유용). 0=off, 1=crosshair
+    if not d.get('graphTooltip'):
+        d['graphTooltip'] = 1
+
+    return d, {'removed': removed, 'added': len(new),
+               'start_id': start_id, 'start_y': start_y, 'old_to': old_to}
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    src = sys.argv[1]
+    dst = sys.argv[2] if len(sys.argv) > 2 else \
+        os.path.splitext(src)[0] + '_with_forecast.json'
+
+    with open(src, encoding='utf-8') as f:
+        dash = json.load(f)
+
+    out, info = inject(dash)
+
+    with open(dst, 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+
+    ids = collect_ids(out['panels'])
+    print(f"입력 : {src}")
+    print(f"       uid={dash.get('uid')} version={dash.get('version')} "
+          f"패널 {len(dash.get('panels', []))}개")
+    print(f"출력 : {dst}")
+    print(f"       패널 {len(out['panels'])}개 "
+          f"(추가 {info['added']}, 기존 주입분 교체 {info['removed']})")
+    print(f"       신규 id {info['start_id']}~{max(ids)} · y {info['start_y']} 부터")
+    print(f"       time.to: {info['old_to']!r} -> {out['time']['to']!r}   "
+          f"<- 예측점이 보이려면 필수")
+    print(f"       id 중복: {'없음' if len(ids) == len(set(ids)) else '있음(확인 필요)'}")
+
+
+if __name__ == '__main__':
+    main()
