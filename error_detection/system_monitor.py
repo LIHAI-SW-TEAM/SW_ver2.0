@@ -136,3 +136,49 @@ class SystemMonitor:
         ErrorType.ANGLE_CONTROL_ERROR:    'error_angle_control',
         ErrorType.POSITION_CONTROL_ERROR: 'error_position_control',
     }
+
+    def get_status_fields(self):
+        """판정 보조값 (error_ 접두어 없음): IMU 진동 표준편차 · SOC · 송신 대기."""
+        return {
+            'vib_acc_sd': float(round(self.vibration_monitor.sd, 3)),
+            'fc_tx_pending': int(self.error_sender.pending()),
+        }
+
+    def get_route_fields(self):
+        """경로 추종 상태값: route_xtrack_m · route_gate · route_wp_count · route_segment."""
+        try:
+            return self.route_monitor.get_status_fields()
+        except Exception as e:
+            self.logger.error(f"경로 필드 수집 실패: {e}")
+            return {}
+
+    def get_error_fields(self):
+        """현재 에러 상태를 error_* int 필드 dict 로 반환."""
+        fields = {}
+        try:
+            for etype, name in self.ERROR_FIELD_NAMES.items():
+                fields[name] = int(self.error_sender.effective_flag(etype))   # 자동 OR 수동
+            # 관측 전용(FC 미전송) 플래그
+            fields.update(self.observation_monitor.get_fields())
+            # 경로 이탈 플래그 (추종 상태값은 get_route_fields)
+            fields.update(self.route_monitor.get_error_fields())
+            # 배터리 필드 미수신 — 0V 를 방전으로 오판하지 않도록 판정을 보류한 상태.
+            # FC 로는 보내지 않고 화면에만 드러낸다.
+            fields['error_battery_nodata'] = int(bool(
+                getattr(self.battery_monitor, 'no_data', False)))
+            # FC 회신이 '차단된' 상태를 1 로 낸다.
+            #
+            # enabled 를 그대로 내면 정상 운용에서 상시 1 이 되어,
+            # Grafana 의 /^error_/ 패널에서 "에러가 계속 켜져 있다"로 오해된다.
+            # 다른 error_* 와 의미를 맞춰 1 = 주의해야 할 상태로 뒤집는다.
+            # (자동 전송을 막아둔 채 실비행하는 것을 잊지 않도록 드러내는 목적)
+            fields['error_fc_send_disabled'] = int(not self.error_sender.send_enabled)
+            # v4 판정별 상태
+            groups = set(self.freeze_monitor.active_groups)
+            fields['error_sensor_freeze'] = int(bool(groups))
+            fields['error_acc_dropout'] = int('ACC' in groups)
+            fields['error_vibration'] = int(self.vibration_monitor.active)
+            fields.update(self.battery_monitor.get_fields())
+        except Exception as e:
+            self.logger.error(f"에러 필드 수집 실패: {e}")
+        return fields
