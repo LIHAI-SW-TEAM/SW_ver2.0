@@ -89,3 +89,50 @@ class SystemMonitor:
             self.logger.info("시스템 모니터 시작")
             return True
         return False
+
+    def stop(self):
+        self.error_sender.shutdown()          # 진행 중 펄스만 마무리 (무조건 해제 패킷 송신 안 함)
+        self.error_sender.disconnect()
+        self.logger.info("시스템 모니터 중지")
+
+    def check_all_systems(self, telemetry: FCTelemetryData, message_id: int, now=None):
+        """메시지 1건마다 호출. now 를 주면(재생·시험) 모든 판정이 그 시각을 쓴다."""
+        try:
+            if message_id == 0x11:
+                self.gps_monitor.check_gps_status(telemetry.gps_num_sv, now=now)
+            elif message_id == 0x12:
+                self.imu_monitor.check_imu_status(telemetry.acc_x, telemetry.acc_y,
+                                                  telemetry.acc_z, now=now)
+            elif message_id == 0x15:
+                self.battery_monitor.check_battery_status(telemetry.voltage, telemetry.current,
+                                                          telemetry.soc, now=now)
+            self.safety_monitor.check(telemetry, message_id)
+            self.freeze_monitor.check(telemetry, message_id, now=now)
+            self.vibration_monitor.check(telemetry, message_id, now=now)
+            self.observation_monitor.check(telemetry, message_id)
+            self.route_monitor.check(telemetry, message_id, now=now)
+            # 예약된 정상 패킷(100 ms 뒤)·실패 재전송
+            self.error_sender.tick(now)
+        except Exception as e:
+            self.logger.error(f"시스템 체크 에러: {e}")
+
+    # ------------------------------------------------------------------
+    # 대시보드용 error_* 필드
+    # ------------------------------------------------------------------
+    #
+    # Grafana 대시보드가 fc_telemetry 의 error_* 필드를 쿼리한다
+    # (System Error History 패널은 /^error_/ 정규식). 지금까지 이 필드들은
+    # test/mock_fc_data.py 에만 있어서 실운용에서 빈 패널이었다.
+    #
+    # 여기서 룰 모니터의 현재 판정을 그 이름으로 노출한다.
+    # bool 은 batch_writer._to_line_protocol 이 스킵하므로 반드시 int 로 낸다.
+    ERROR_FIELD_NAMES = {
+        ErrorType.GPS_ERROR:              'error_gps_weak',
+        ErrorType.IMU_ERROR:              'error_imu_anomaly',
+        ErrorType.BATTERY_LOW_ERROR:      'error_battery_low',
+        ErrorType.BATTERY_CRITICAL_ERROR: 'error_battery_critical',
+        ErrorType.BAROMETER_ERROR:        'error_barometer',
+        ErrorType.RC_ERROR:               'error_rc_failsafe',
+        ErrorType.ANGLE_CONTROL_ERROR:    'error_angle_control',
+        ErrorType.POSITION_CONTROL_ERROR: 'error_position_control',
+    }
