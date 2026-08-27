@@ -137,3 +137,50 @@ class FCTelemetrySystem:
         to_fc = self.system_monitor.error_sender.allowed('route')
         self.logger.info(f"  기준 {rm.threshold_m:.0f} m · {rm.trigger_s:.1f}s 지속 · 비행모드 {list(rm.flight_modes)} · "
                          f"FC 회신 {'[활성] Position_Control_Error(Byte9)' if to_fc else '[차단] 감지만'}")
+
+    def start(self) -> bool:
+        """시스템 시작"""
+        self.logger.info("FC 텔레메트리 시스템 시작")
+        self._log_fc_mode()
+
+        # InfluxDB 배치 쓰기 시작 (연결 실패는 non-fatal — 수신/로컬 저장은 계속)
+        if not self.batch_writer.start():
+            self.logger.warning("InfluxDB 초기 연결 실패 — 백그라운드 재연결로 계속 진행")
+
+        # 전체 데이터 로거 시작 (CSV/Parquet)
+        self.data_logger.start()
+
+        # 시스템 모니터 시작 (연결 실패는 non-fatal)
+        if not self.system_monitor.start():
+            self.logger.warning("시스템 모니터 시작 실패 — 에러 회신 없이 계속 진행")
+        # FC 송신 큐 워커 (연결 실패여도 시작 — 재연결·재시도를 워커가 진행)
+        self.system_monitor.error_sender.start_worker()
+
+        # 안전 경보 → InfluxDB(fc_alerts) 싱크 연결
+        self.system_monitor.set_alert_sink(self._emit_alert)
+
+        # 콜백 등록
+        self.fc_receiver.add_data_callback(self._on_telemetry_received)
+
+        # FC 수신 시작 (치명적 — 수신기 없으면 시스템 의미 없음)
+        if not self.fc_receiver.start_receiving():
+            self.logger.error("FC 수신 시작 실패 — 시작한 구성요소를 정리합니다")
+            # running 이 False 라 stop() 이 아무것도 안 하므로 여기서 역순으로 정리한다
+            for name, fn in (("시스템 모니터", self.system_monitor.stop),
+                             ("데이터 로거", self.data_logger.stop),
+                             ("InfluxDB", self.batch_writer.stop)):
+                try:
+                    fn()
+                except Exception as e:
+                    self.logger.error(f"{name} 정리 실패: {e}")
+            return False
+        
+        # 수동 에러 주입 감시 시작
+        self.manual_cmd.start()
+
+        # 화면 모니터 시작
+        self.display_monitor.start()
+        
+        self.running = True
+        self.logger.info("모든 시스템 시작 완료")
+        return True
