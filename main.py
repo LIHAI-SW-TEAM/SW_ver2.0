@@ -91,3 +91,49 @@ class FCTelemetrySystem:
             ]
         )
         return logging.getLogger(__name__)
+    
+    def _signal_handler(self, signum, frame):
+        """시그널 핸들러"""
+        self.logger.info("종료 신호 받음")
+        self.stop()
+        sys.exit(0)
+    
+    def _log_fc_mode(self):
+        """FC 회신 설정을 시작 시 눈에 띄게 남긴다(켜진 채 벤치 시험·꺼진 채 실비행 방지)."""
+        er = system_config.error_reporting
+        es = self.system_monitor.error_sender
+        bar = "=" * 66
+        log = self.logger.info if er.send_to_fc else self.logger.warning
+        log(bar)
+        log(f"FC 에러 자동 송신: {'[활성]' if er.send_to_fc else '[차단] — 감지·로그·Grafana 만 동작'}"
+            f" · 방식 {es.send_mode}"
+            + (f" (에러 ×{es.repeat} → {es.normal_delay_s * 1000:.0f} ms → 정상 ×{es.repeat})"
+               if es.send_mode == 'pulse' else ''))
+        names = {'gps': 'GPS(Byte4)', 'imu': 'IMU 가속도(Byte5)', 'battery': '배터리 전압·SOC(Byte3)',
+                 'sensor_freeze': '센서 동결(GPS→Byte4, IMU→Byte5)', 'vibration': 'IMU 진동(Byte5)',
+                 'route': '경로 이탈(Byte9)'}
+        for k, label in names.items():
+            on = es.allowed(k)
+            log(f"  {'●' if on else '○'} {label:28s} {'송신' if on else '차단'}"
+                + ('' if er.send_to_fc else f"  (auto_send.{k}={es.auto_send.get(k)})"))
+        if not er.send_to_fc:
+            log("  켜려면 config.json → error_reporting.send_to_fc = true (판정별은 auto_send)")
+            log("  수동 송신: python3 tools/fc_error.py imu --yes")
+        log(bar)
+        self.logger.info(f"수동 주입 명령 파일: {self._cmd_path}")
+
+        # 경로 이탈 감지 상태
+        rm = system_config.route_monitor
+        route = self.system_monitor.route_monitor
+        if not rm.enabled:
+            self.logger.info("경로 이탈 감지: [비활성] route_monitor.enabled=false")
+            return
+        if route.load_mission_file(self._mission_path):
+            self.logger.info(f"경로 이탈 감지: 미션 파일 사용 ({self._mission_path}) — "
+                             f"FC 가 0x18 을 보내면 그 경로로 교체")
+        else:
+            self.logger.info("경로 이탈 감지: FC 의 웨이포인트(0x18) 대기 중 — "
+                             "수신 전에는 판정하지 않음")
+        to_fc = self.system_monitor.error_sender.allowed('route')
+        self.logger.info(f"  기준 {rm.threshold_m:.0f} m · {rm.trigger_s:.1f}s 지속 · 비행모드 {list(rm.flight_modes)} · "
+                         f"FC 회신 {'[활성] Position_Control_Error(Byte9)' if to_fc else '[차단] 감지만'}")
