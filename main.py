@@ -251,3 +251,34 @@ class FCTelemetrySystem:
 
         except Exception as e:
             self.logger.error(f"텔레메트리 처리 에러: {e}")
+
+    def _write_error_tx(self, rec):
+        """FC 로 보낸 에러/정상 패킷 1건 → fc_error_tx (kind: error·normal·state·clear, source: 판정)."""
+        self.logger.info(f"FC 송신 [{rec['kind']}/{rec['source']}] {rec['hex']}")
+        self.batch_writer.write_data({
+            'measurement': 'fc_error_tx',
+            'tags': {'drone_id': system_config.drone.id, 'location': system_config.drone.location,
+                     'kind': rec['kind'], 'source': rec['source'].split(':')[0]},
+            'fields': rec['fields'],
+            'time': time.time_ns(),
+        })
+
+    def _emit_alert(self, payload):
+        """안전 경보를 InfluxDB measurement 'fc_alerts'로 전송"""
+        from config.error_config import ALERT_MEASUREMENT
+        point = {
+            'measurement': ALERT_MEASUREMENT,
+            'tags': {
+                'drone_id': system_config.drone.id,
+                'location': system_config.drone.location,
+                'alert_type': payload['alert_type'],
+                'severity': payload['severity'],
+            },
+            'fields': {
+                'active': payload['active'],
+                'value': payload['value'],
+            },
+            # 경보를 낸 모니터가 시각을 주면 그것을 쓴다(로그 재생 시 필요)
+            'time': int(payload.get('time_ns') or (time.time() * 1e9)),
+        }
+        self.batch_writer.write_data(point)
