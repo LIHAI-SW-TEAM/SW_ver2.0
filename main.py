@@ -184,3 +184,70 @@ class FCTelemetrySystem:
         self.running = True
         self.logger.info("모든 시스템 시작 완료")
         return True
+    
+    def stop(self):
+        """시스템 중지"""
+        if not self.running:
+            return
+        
+        self.logger.info("시스템 종료 중...")
+        self.running = False
+        self.manual_cmd.stop()
+        
+        # 각 컴포넌트 중지
+        self.fc_receiver.stop_receiving()
+        self.system_monitor.stop()
+        self.batch_writer.stop()
+        self.data_logger.stop()
+        self.display_monitor.stop()
+
+        self.logger.info("시스템 종료 완료")
+    
+    def _on_telemetry_received(self, telemetry, message_id):
+        """텔레메트리 데이터 수신 콜백"""
+        try:
+            # 전체 데이터 로깅 (full rate, InfluxDB 쓰로틀과 독립)
+            self.data_logger.log(telemetry, message_id)
+
+            # 시스템 모니터링 — InfluxDB 전송보다 먼저 실행한다.
+            # 전송하는 error_* 필드가 "이번 샘플"의 판정을 담아야 하기 때문이다.
+            self.system_monitor.check_all_systems(telemetry, message_id)
+
+            # N초 후 예측 (Grafana 예측선용) — trigger 메시지에서만 1회 동작
+            self.forecast_engine.on_telemetry(telemetry, message_id)
+
+            # InfluxDB 전송 — influx_write_hz로 쓰로틀 (쓰기량 감소)
+            now = time.time()
+            if now - self._last_influx_write >= self._influx_min_interval:
+                self._last_influx_write = now
+                data_point = telemetry.to_influx_dict(
+                    system_config.drone.id,
+                    system_config.drone.location
+                )
+                # 룰 모니터 판정을 error_* 필드로 함께 실어 보낸다.
+                # Grafana 의 System Error History 패널(/^error_/)과
+                # 각 stat 패널의 ⚠️ 오버라이드가 이 필드를 쿼리한다.
+                data_point['fields'].update(self.system_monitor.get_error_fields())
+                # 경로 추종 상태 (route_xtrack_m 등 — Grafana 경로 편차 그래프용)
+                data_point['fields'].update(self.system_monitor.get_route_fields())
+                data_point['fields'].update(self.system_monitor.get_status_fields())
+                # 예측선 유효 여부 (Auto 구간 · 이력 충분) — Grafana 에서 예측선이 끊긴 이유 표시용
+                data_point['fields']['forecast_valid'] = int(bool(getattr(self.forecast_engine, 'valid', False)))
+                self.batch_writer.write_data(data_point)
+
+            # 계획 경로 기록 (지도 패널용)
+            if message_id == 0x11:
+                self._write_route_plan()
+
+            # 화면 업데이트
+            self.display_monitor.update_telemetry(telemetry, message_id)
+            self.display_monitor.update_stats(self.fc_receiver.stats)
+            if message_id == 0x11:          # 경로 상태는 위치 갱신 시에만
+                self.display_monitor.update_route(self.system_monitor.route_monitor.get_stats())
+            self.display_monitor.update_influx_stats(
+                self.batch_writer.total_written,
+                self.batch_writer.write_errors
+            )
+
+        except Exception as e:
+            self.logger.error(f"텔레메트리 처리 에러: {e}")
