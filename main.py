@@ -282,3 +282,34 @@ class FCTelemetrySystem:
             'time': int(payload.get('time_ns') or (time.time() * 1e9)),
         }
         self.batch_writer.write_data(point)
+
+    def _write_route_plan(self):
+        """웨이포인트를 fc_route_plan 으로 기록. 점마다 time 을 1 ns 씩 늘려 순서를 보존한다
+        (Grafana 지도의 경로선은 시간 순으로 점을 잇는다)."""
+        route = self.system_monitor.route_monitor
+        now = time.monotonic()
+        if not route.has_route:
+            return
+        if (route.route_version == self._plan_written_version
+                and now - self._plan_written_at < self.PLAN_REWRITE_S):
+            return
+        if not self.batch_writer.connection.connected:
+            return                      # 연결되면 다음 0x11 에서 기록
+        base = time.time_ns()
+        mid = route.mission_id if isinstance(route.mission_id, int) else -1
+        wp_no = 0
+        for i, pt in enumerate(route.plan_points()):
+            wp_no += pt['kind'] == 'wp'          # 웨이포인트 번호 1, 2, … (홈 = 0)
+            self.batch_writer.write_data({
+                'measurement': 'fc_route_plan',
+                'tags': {'drone_id': system_config.drone.id,
+                         'location': system_config.drone.location,
+                         'wp': f"{i:03d}", 'kind': pt['kind']},
+                'fields': {'lat': float(pt['lat']), 'lon': float(pt['lon']),
+                           'wp_index': int(i),
+                           'wp_no': int(wp_no if pt['kind'] == 'wp' else 0),
+                           'mission_id': int(mid)},
+                'time': base + i,
+            })
+        self._plan_written_version = route.route_version
+        self._plan_written_at = now
