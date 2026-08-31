@@ -313,3 +313,58 @@ class FCTelemetrySystem:
             })
         self._plan_written_version = route.route_version
         self._plan_written_at = now
+
+    def _write_forecast(self, payload):
+        """예측/잔차를 InfluxDB로 전송.
+
+        fc_forecast 는 **미래 시각**으로 기록된다. Grafana 대시보드 시간 범위를
+        "to": "now+10s" 같이 열어두지 않으면 화면에 나타나지 않는다.
+        """
+        point = {
+            'measurement': payload['measurement'],
+            'tags': {
+                'drone_id': system_config.drone.id,
+                'location': system_config.drone.location,
+                'horizon_s': payload.get('horizon_s', 0.0),
+            },
+            'fields': payload['fields'],
+            'time': payload['time'],
+        }
+        self.batch_writer.write_data(point)
+
+    def run(self):
+        """메인 실행 루프"""
+        if not self.start():
+            return False
+        
+        try:
+            while self.running:
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            self.logger.info("키보드 인터럽트")
+        finally:
+            self.stop()
+        
+        return True
+
+def main():
+    """메인 함수"""
+    print("FC 텔레메트리 시스템 v1.0")
+    print("=" * 50)
+    
+    # logs 디렉터리 생성
+    import os
+    os.makedirs('logs', exist_ok=True)
+    
+    system = FCTelemetrySystem()
+    
+    try:
+        system.run()
+    except Exception as e:
+        print(f"시스템 에러: {e}")
+        return 1
+    
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
