@@ -46,3 +46,45 @@ BIT_FIELDS = {3: 'bat', 4: 'gps', 5: 'imu', 6: 'baro', 7: 'rc', 8: 'angle', 9: '
 
 class ErrorSender:
     """Jetson → FC 에러 전송기"""
+
+    RECONNECT_INTERVAL_S = 5.0
+    RETRY_INTERVAL_S = 0.5
+    WRITE_TIMEOUT_S = 0.1
+
+    def __init__(self, send_enabled: bool = False, send_mode: str = 'pulse',
+                 auto_send: Optional[Dict[str, bool]] = None,
+                 repeat: int = ErrorSendConfig.ERROR_SEND_REPEAT,
+                 normal_delay_s: float = 0.1, same_bit_holdoff_s: float = 2.0):
+        self.config = system_config
+        self.serial_conn = None
+        self.lock = threading.RLock()
+        self.logger = logging.getLogger(__name__)
+
+        self.send_enabled = bool(send_enabled)                 # 주 스위치
+        self.send_mode = send_mode if send_mode in ('pulse', 'latch') else 'pulse'
+        # 판정별 스위치도 기본 차단 — 주 스위치 하나만 켜서 전부 나가는 실수를 막는다 (codex 설계 검토)
+        self.auto_send = {s: False for s in SOURCES}
+        self.auto_send.update({k: bool(v) for k, v in (auto_send or {}).items() if k in SOURCES})
+        self.repeat = max(1, int(repeat))
+        self.normal_delay_s = max(0.0, float(normal_delay_s))
+        # 같은 FC 비트를 다른 판정이 곧바로 다시 켜도(예: 가속도 끊김 → 0.02 s 뒤 진동) 같은 고장을
+        # 두 번 펄스하지 않도록, 비트별로 마지막 펄스 후 holdoff 동안 재송신하지 않는다.
+        self.same_bit_holdoff_s = max(0.0, float(same_bit_holdoff_s))
+        self._last_pulse_t: Dict[int, float] = {}
+
+        # 판정 상태: (source, ErrorType) → bool.  current_errors = 판정 OR (감지 표시용)
+        self._src_state: Dict[tuple, bool] = {}
+        self.current_errors = {et: False for et in ErrorSendConfig.ERROR_FLAG_POSITIONS}
+        self.manual_flags = set()          # latch 방식 수동 플래그 (pulse 수동은 상태를 남기지 않음)
+        self._latched_bits = 0             # latch 방식에서 마지막으로 보낸 비트
+
+        # 송신 큐: [{'due', 'bits', 'kind', 'source'}]
+        self._queue: List[dict] = []
+        self._pulse_bits = 0               # 현재 펄스 창에서 켠 비트
+        self._last_reconnect = -1e9
+        self._worker: Optional[threading.Thread] = None
+        self._worker_stop = threading.Event()
+
+        self.sent_packets = 0              # write 성공한 패킷 묶음 수
+        self.suppressed_count = 0
+        self.tx_sink: Optional[Callable[[dict], None]] = None   # 송신 기록 → InfluxDB fc_error_tx
