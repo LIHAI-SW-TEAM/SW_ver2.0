@@ -88,3 +88,29 @@ class ErrorSender:
         self.sent_packets = 0              # write 성공한 패킷 묶음 수
         self.suppressed_count = 0
         self.tx_sink: Optional[Callable[[dict], None]] = None   # 송신 기록 → InfluxDB fc_error_tx
+
+    # ── 연결 ────────────────────────────────────────────────────
+    def connect(self) -> bool:
+        try:
+            self.serial_conn = serial.Serial(
+                port=self.config.uart.port, baudrate=self.config.uart.baudrate,
+                bytesize=self.config.uart.bytesize, parity=self.config.uart.parity,
+                stopbits=self.config.uart.stopbits, timeout=self.config.uart.timeout,
+                write_timeout=self.WRITE_TIMEOUT_S)   # 쓰기가 멈춰 잠금을 쥔 채 정지하지 않게
+            self.logger.info("에러 전송기 연결 성공")
+            return True
+        except Exception as e:
+            self.logger.error(f"에러 전송기 연결 실패: {e}")
+            return False
+
+    def disconnect(self):
+        if self.serial_conn and getattr(self.serial_conn, 'is_open', False):
+            self.serial_conn.close()
+
+    def set_tx_sink(self, sink: Callable[[dict], None]):
+        self.tx_sink = sink
+
+    # ── 판정 입력 ────────────────────────────────────────────────
+    def allowed(self, source: str) -> bool:
+        """source 는 'battery' 또는 'battery:soc' 처럼 세부 판정을 붙일 수 있다(스위치는 앞부분)."""
+        return self.send_enabled and self.auto_send.get(source.split(':')[0], False)
