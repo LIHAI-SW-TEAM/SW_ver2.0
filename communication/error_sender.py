@@ -154,3 +154,53 @@ class ErrorSender:
                 self._send_latched_state(source, now)
                 self.logger.warning(f"{error_type.value} {status} [{source}] — FC 상태 송신")
         self.tick(now)
+
+    # ── 수동 주입 ────────────────────────────────────────────────
+    def send_manual(self, flags: dict, mode: Optional[str] = None,
+                    now: Optional[float] = None) -> bool:
+        """사람이 지정한 플래그를 FC 로 전송 (스위치와 무관).
+
+        mode 'pulse'(기본=send_mode): 켤 비트로 펄스(에러×3 → 100 ms → 정상×3). OFF 지정은 무시.
+        mode 'hold' : v3 방식. 수동 플래그를 켠 상태로 유지(자동 판정과 OR). --off / --clear 로 내린다.
+        반환: 첫 패킷을 실제로 시리얼에 썼는지
+        """
+        now = time.monotonic() if now is None else now
+        mode = mode or ('pulse' if self.send_mode == 'pulse' else 'hold')
+        with self.lock:
+            if mode == 'pulse':
+                bits = 0
+                for et, state in flags.items():
+                    if et in self.current_errors and bool(state):
+                        bits |= 1 << ErrorSendConfig.ERROR_FLAG_POSITIONS[et]
+                if not bits:
+                    return False
+                self._pulse(bits, 'manual', now, holdoff=False)     # 사람이 보낸 것은 억제하지 않는다
+            else:
+                for et, state in flags.items():
+                    if et not in self.current_errors:
+                        continue
+                    (self.manual_flags.add if state else self.manual_flags.discard)(et)
+                self._send_latched_state('manual', now, force=True)
+        sent_before = self.sent_packets
+        self.tick(now)
+        return self.sent_packets > sent_before
+
+    # ── 송신 워커 ───────────────────────────────────────────────
+    def start_worker(self, period_s: float = 0.01):
+        """큐를 주기적으로 처리하는 전용 스레드. 텔레메트리가 끊겨도 100 ms 정상 패킷·재시도·재연결이 진행된다.
+        (수신 콜백의 tick 만으로는 FC 수신이 멈추면 정상 패킷이 무기한 대기 — codex 구현 검토)
+
+        워커는 실제 monotonic 시계를 쓴다. 시험·재생처럼 now 를 주입하는 경우에는 워커를 켜지 말고
+        주입 시각으로 tick() 할 것 (시계를 섞으면 100 ms 지연이 어긋난다). main.py 운용 경로만 워커를 켠다."""
+        if self._worker and self._worker.is_alive():
+            return
+        self._worker_stop.clear()
+
+        def run():
+            while not self._worker_stop.wait(period_s):
+                try:
+                    self.tick()
+                except Exception as e:
+                    self.logger.error(f"FC 송신 워커 오류: {e}")
+        self._worker = threading.Thread(target=run, name='fc-error-tx', daemon=True)
+        self._worker.start()
