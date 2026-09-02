@@ -204,3 +204,37 @@ class ErrorSender:
                     self.logger.error(f"FC 송신 워커 오류: {e}")
         self._worker = threading.Thread(target=run, name='fc-error-tx', daemon=True)
         self._worker.start()
+
+    def stop_worker(self) -> bool:
+        """워커 정지. 제한시간 안에 끝나지 않으면 False (참조는 유지 — 상태를 숨기지 않는다)."""
+        self._worker_stop.set()
+        if self._worker:
+            self._worker.join(timeout=1.0)
+            if self._worker.is_alive():
+                self.logger.error("FC 송신 워커가 1 s 안에 끝나지 않음 (시리얼 쓰기 정지?)")
+                return False
+            self._worker = None
+        return True
+
+    def shutdown(self, timeout_s: float = 0.5):
+        """정상 종료 — 진행 중인 펄스(정상 패킷 대기)는 마저 보내고 닫는다.
+
+        pulse 방식에서는 평상시 새 정상 패킷을 만들지 않는다(FC 래치형 가정에서 불필요한 0 송신 방지).
+        latch 방식에서 켜 둔 비트가 있으면 v3 처럼 해제 패킷을 보낸다.
+        """
+        if not self.stop_worker():
+            return                              # 워커가 잠금을 쥔 채 멈춤 — 같은 잠금을 기다리지 않는다
+        # latch 해제 패킷을 먼저 큐에 넣고 아래 드레인(재시도 포함)으로 함께 처리한다
+        if self.send_mode == 'latch' and (self._latched_bits or self.manual_flags):
+            self.clear_all_errors()
+        t0 = time.monotonic()
+        while self._queue and time.monotonic() - t0 < timeout_s:
+            if not self.lock.acquire(timeout=0.2):
+                break
+            try:
+                self.tick(time.monotonic())
+            finally:
+                self.lock.release()
+            time.sleep(0.01)
+        if self._queue:
+            self.logger.warning(f"종료 시 미전송 패킷 {len(self._queue)}건 (포트 미연결?)")
