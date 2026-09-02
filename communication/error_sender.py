@@ -114,3 +114,43 @@ class ErrorSender:
     def allowed(self, source: str) -> bool:
         """source 는 'battery' 또는 'battery:soc' 처럼 세부 판정을 붙일 수 있다(스위치는 앞부분)."""
         return self.send_enabled and self.auto_send.get(source.split(':')[0], False)
+
+    def set_error(self, error_type: ErrorType, error_state: bool, source: str = 'imu',
+                  now: Optional[float] = None):
+        """판정 모니터가 호출. 감지 상태는 항상 기록하고, 송신은 스위치·방식에 따른다."""
+        if error_type not in self.current_errors:
+            return
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            key = (source, error_type)
+            prev = self._src_state.get(key, False)
+            if prev == bool(error_state):
+                return
+            self._src_state[key] = bool(error_state)
+            self.current_errors[error_type] = any(
+                v for (s, et), v in self._src_state.items() if et == error_type)
+            status = "발생" if error_state else "해제"
+
+            if not self.allowed(source):
+                if error_state:
+                    self.suppressed_count += 1
+                self.logger.warning(
+                    f"{error_type.value} {status} [{source}] — FC 전송 차단 "
+                    f"(send_to_fc={self.send_enabled}, auto_send.{source.split(':')[0]}="
+                    f"{self.auto_send.get(source.split(':')[0], False)}). 감지 상태만 기록합니다.")
+                return
+
+            if self.send_mode == 'pulse':
+                if error_state:
+                    n_before = len(self._queue)
+                    self._pulse(1 << ErrorSendConfig.ERROR_FLAG_POSITIONS[error_type], source, now)
+                    if len(self._queue) != n_before or any(q['kind'] == 'error' and q['source'] == source
+                                                          for q in self._queue):
+                        self.logger.warning(f"{error_type.value} 발생 [{source}] — FC 펄스 송신")
+                    else:
+                        self.logger.warning(f"{error_type.value} 발생 [{source}] — 같은 비트를 "
+                                            f"{self.same_bit_holdoff_s:g}s 안에 이미 송신해 중복 펄스 생략")
+            else:
+                self._send_latched_state(source, now)
+                self.logger.warning(f"{error_type.value} {status} [{source}] — FC 상태 송신")
+        self.tick(now)
