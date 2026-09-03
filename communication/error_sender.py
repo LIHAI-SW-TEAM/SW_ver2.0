@@ -326,3 +326,40 @@ class ErrorSender:
                 else:
                     item['due'] = now + self.RETRY_INTERVAL_S
                     break
+
+    def _port_open(self) -> bool:
+        return bool(self.serial_conn and getattr(self.serial_conn, 'is_open', False))
+
+    def build_packet(self, bits: int) -> bytes:
+        m = bytearray(ErrorSendConfig.ERROR_MESSAGE_SIZE)
+        m[0], m[1], m[2] = (ErrorSendConfig.ERROR_HEADER1, ErrorSendConfig.ERROR_HEADER2,
+                            ErrorSendConfig.ERROR_MSG_TYPE)
+        for pos in BIT_FIELDS:
+            if bits & (1 << pos):
+                m[pos] = 1
+        c = 0
+        for b in m[:19]:
+            c ^= b
+        m[19] = c
+        return bytes(m)
+
+    def _write(self, bits: int) -> bool:
+        try:
+            pkt = self.build_packet(bits)
+            for _ in range(self.repeat):
+                n = self.serial_conn.write(pkt)
+                if isinstance(n, int) and n != len(pkt):
+                    raise IOError(f"부분 쓰기 {n}/{len(pkt)} B")
+            self.serial_conn.flush()
+            self.sent_packets += 1
+            return True
+        except Exception as e:
+            self.logger.error(f"에러 메시지 전송 실패: {e} — 포트를 닫고 재연결 대기")
+            # 장치 분리 시 is_open 이 True 로 남아 재연결이 안 되는 문제 방지 (codex 구현 검토)
+            try:
+                self.serial_conn.close()
+            except Exception:
+                pass
+            self.serial_conn = None
+            self._last_reconnect = -1e9          # 다음 tick 에서 바로 재연결 시도
+            return False
