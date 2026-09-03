@@ -278,3 +278,51 @@ class ErrorSender:
         self._queue.append({'due': now, 'bits': self._pulse_bits, 'kind': 'error', 'source': source})
         # 정상 패킷의 due 는 에러 패킷 송신 성공 시점에 정한다 (None = 대기)
         self._queue.append({'due': None, 'bits': 0, 'kind': 'normal', 'source': source})
+
+    def _effective_latched_bits(self) -> int:
+        bits = 0
+        for et, pos in ErrorSendConfig.ERROR_FLAG_POSITIONS.items():
+            auto = any(v for (s, e), v in self._src_state.items() if e == et and self.allowed(s))
+            if auto or et in self.manual_flags:
+                bits |= 1 << pos
+        return bits
+
+    def _send_latched_state(self, source: str, now: float, force: bool = False):
+        bits = self._effective_latched_bits()
+        if bits == self._latched_bits and not force:
+            return
+        self._latched_bits = bits
+        self._queue = [q for q in self._queue if q['kind'] != 'state']
+        self._queue.append({'due': now, 'bits': bits, 'kind': 'state', 'source': source})
+
+    def pending(self) -> int:
+        return len(self._queue)
+
+    def tick(self, now: Optional[float] = None):
+        """기한이 된 패킷을 보낸다. 수신 콜백마다 호출(10 ms) — 100 ms 정상 패킷 타이밍과 재전송."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if not self._queue:
+                return
+            if not self._port_open():
+                if now - self._last_reconnect >= self.RECONNECT_INTERVAL_S:
+                    self._last_reconnect = now
+                    self.connect()
+                if not self._port_open():
+                    return
+            for item in sorted([q for q in self._queue if q['due'] is not None and q['due'] <= now],
+                               key=lambda q: q['due']):
+                if self._write(item['bits']):
+                    self._queue.remove(item)
+                    if item['kind'] == 'error':
+                        # 정상 패킷 타이머는 에러 패킷 송신 '성공' 시점부터 — 재연결로 늦게 나가도
+                        # 0 이 1 을 추월하거나 곧바로 붙어 나가지 않는다 (codex 설계 검토)
+                        for q in self._queue:
+                            if q['kind'] == 'normal':
+                                q['due'] = now + self.normal_delay_s
+                    if item['kind'] in ('normal', 'clear'):
+                        self._pulse_bits = 0
+                    self._record(item, now)
+                else:
+                    item['due'] = now + self.RETRY_INTERVAL_S
+                    break
