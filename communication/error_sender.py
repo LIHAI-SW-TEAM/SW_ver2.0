@@ -238,3 +238,43 @@ class ErrorSender:
             time.sleep(0.01)
         if self._queue:
             self.logger.warning(f"종료 시 미전송 패킷 {len(self._queue)}건 (포트 미연결?)")
+
+    def clear_all_errors(self, now: Optional[float] = None):
+        """전부 해제 — 정상 패킷 × repeat 를 즉시 보낸다(스위치와 무관). 종료 시에도 호출."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            for k in self._src_state:
+                self._src_state[k] = False
+            for et in self.current_errors:
+                self.current_errors[et] = False
+            self.manual_flags.clear()
+            self._queue = [q for q in self._queue if q['kind'] not in ('normal', 'error')]
+            self._pulse_bits = 0
+            self._latched_bits = 0
+            self._queue.append({'due': now, 'bits': 0, 'kind': 'clear', 'source': 'clear'})
+        self.tick(now)
+        self.logger.info("모든 에러 해제 — 정상 패킷 송신")
+
+    # ── 내부: 패킷 큐 ────────────────────────────────────────────
+    def _pulse(self, bits: int, source: str, now: float, holdoff: bool = True):
+        """에러 패킷 즉시 → (에러 송신 성공 시점 + normal_delay) 정상 패킷.
+
+        - 펄스 창(정상 패킷 전) 안에서 새 비트가 켜지면 기존 비트와 OR 해 에러 패킷을 다시 보내고
+          정상 패킷은 그 송신 성공 시점부터 다시 normal_delay 뒤로 미룬다.
+        - 이미 창 안에 있는 비트이거나, 같은 비트를 holdoff 안에 이미 펄스했으면 다시 보내지 않는다.
+        """
+        if holdoff:
+            bits &= ~self._pulse_bits
+            for pos in BIT_FIELDS:
+                if bits & (1 << pos) and now - self._last_pulse_t.get(pos, -1e9) < self.same_bit_holdoff_s:
+                    bits &= ~(1 << pos)
+        if not bits:
+            return
+        for pos in BIT_FIELDS:
+            if bits & (1 << pos):
+                self._last_pulse_t[pos] = now
+        self._pulse_bits |= bits
+        self._queue = [q for q in self._queue if q['kind'] not in ('error', 'normal')]
+        self._queue.append({'due': now, 'bits': self._pulse_bits, 'kind': 'error', 'source': source})
+        # 정상 패킷의 due 는 에러 패킷 송신 성공 시점에 정한다 (None = 대기)
+        self._queue.append({'due': None, 'bits': 0, 'kind': 'normal', 'source': source})
