@@ -363,3 +363,38 @@ class ErrorSender:
             self.serial_conn = None
             self._last_reconnect = -1e9          # 다음 tick 에서 바로 재연결 시도
             return False
+
+    def _record(self, item: dict, now: float):
+        if self.tx_sink is None:
+            return
+        try:
+            fields = {f'tx_{name}': int(bool(item['bits'] & (1 << pos)))
+                      for pos, name in BIT_FIELDS.items()}
+            fields['tx_any'] = int(item['bits'] != 0)
+            self.tx_sink({'kind': item['kind'], 'source': item['source'], 'fields': fields,
+                          'hex': self.build_packet(item['bits']).hex(' ').upper()})
+        except Exception as e:
+            self.logger.error(f"송신 기록 실패: {e}")
+
+    # ── 조회 ────────────────────────────────────────────────────
+    def effective_flag(self, error_type) -> bool:
+        """감지 표시용 = 판정 OR 수동(hold) 플래그."""
+        return bool(self.current_errors.get(error_type, False) or error_type in self.manual_flags)
+
+    def source_active(self, source: str) -> bool:
+        return any(v for (s, _), v in self._src_state.items() if s == source or s.startswith(source + ':'))
+
+    def get_stats(self) -> dict:
+        return {
+            'send_enabled': self.send_enabled, 'send_mode': self.send_mode,
+            'auto_send': dict(self.auto_send), 'sent_packets': self.sent_packets,
+            'suppressed': self.suppressed_count, 'pending': len(self._queue),
+            'manual_active': sorted(e.value for e in self.manual_flags),
+            'serial_open': self._port_open(),
+        }
+
+    # v3 호환 (system_monitor 가 매 메시지 호출)
+    def retry_pending(self, now: Optional[float] = None, interval_s: float = 0.5) -> bool:
+        before = self.sent_packets
+        self.tick(now)
+        return self.sent_packets > before
