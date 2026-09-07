@@ -37,3 +37,37 @@ from config.error_config import ErrorType
 
 class ManualErrorCommand:
     """명령 파일을 감시해 ErrorSender 로 넘긴다."""
+
+    def __init__(self, error_sender, path: str,
+                 poll_interval_s: float = 0.2,
+                 logger: Optional[logging.Logger] = None):
+        self.error_sender = error_sender
+        self.path = path
+        self.poll_interval = max(0.05, float(poll_interval_s))
+        self.logger = logger or logging.getLogger(__name__)
+
+        self._thread = None
+        self._watching = False
+        self.applied_count = 0
+
+    # ── 감시 스레드 ──────────────────────────────────────────────
+    def start(self):
+        self._watching = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        self.logger.info(f"수동 주입 감시 시작 — {self.path}")
+
+    def stop(self):
+        """감시 중지 — 처리 중인 명령이 끝날 때까지 기다린다(ErrorSender 종료 뒤 큐를 건드리지 않게)."""
+        self._watching = False
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=self.poll_interval + 1.0)
+
+    def _loop(self):
+        while self._watching:
+            try:
+                if os.path.exists(self.path):
+                    self.apply_once()
+            except Exception as e:
+                self.logger.error(f"수동 주입 명령 처리 에러: {e}")
+            time.sleep(self.poll_interval)
