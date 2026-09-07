@@ -71,3 +71,62 @@ class ManualErrorCommand:
             except Exception as e:
                 self.logger.error(f"수동 주입 명령 처리 에러: {e}")
             time.sleep(self.poll_interval)
+
+    # ── 1회 처리 (테스트에서 직접 호출) ──────────────────────────
+    def apply_once(self) -> str:
+        """명령 파일 1건을 처리하고 결과 문자열을 반환.
+
+        반환: 'sent' | 'cleared' | 'failed' | 'bad' | 'none'
+        """
+        if not os.path.exists(self.path):
+            return 'none'
+
+        try:
+            with open(self.path, 'r', encoding='utf-8') as f:
+                cmd = json.load(f)
+            if not isinstance(cmd, dict):
+                raise ValueError("최상위가 객체가 아님")
+        except Exception as e:
+            self.logger.error(f"명령 파일 파싱 실패: {e}")
+            return self._consume('bad')
+
+        if cmd.get('clear'):
+            self.error_sender.clear_all_errors()
+            self.applied_count += 1
+            return self._consume('cleared')
+
+        by_value = {e.value: e for e in ErrorType}
+        flags, unknown = {}, []
+        for name, val in (cmd.get('flags') or {}).items():
+            et = by_value.get(str(name))
+            if et is None:
+                unknown.append(name)
+                continue
+            try:
+                flags[et] = bool(int(val))
+            except (TypeError, ValueError):
+                unknown.append(name)
+        if unknown:
+            self.logger.warning(f"알 수 없거나 잘못된 플래그 무시: {unknown}")
+        if not flags:
+            self.logger.warning("명령 파일에 유효한 플래그가 없습니다")
+            return self._consume('bad')
+
+        mode = cmd.get('mode')                       # 'pulse' | 'hold' | None(설정 따름)
+        ok = self.error_sender.send_manual(flags, mode=mode if mode in ('pulse', 'hold') else None)
+        self.applied_count += 1
+        return self._consume('sent' if ok else 'failed')
+
+    def _consume(self, result: str) -> str:
+        """처리한 명령 파일에 결과 접미사를 붙여 보관한다."""
+        stamp = time.strftime('%Y%m%d_%H%M%S')
+        target = f"{self.path}.{stamp}.{result}"
+        try:
+            os.replace(self.path, target)
+        except Exception as e:
+            self.logger.error(f"명령 파일 정리 실패: {e}")
+            try:
+                os.remove(self.path)      # 최소한 재발화는 막는다
+            except Exception:
+                pass
+        return result
