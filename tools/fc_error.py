@@ -86,3 +86,19 @@ def build_packet(flags_on):
         chk ^= m[i]
     m[19] = chk
     return bytes(m)
+
+
+def print_list():
+    print("사용 가능한 플래그\n")
+    print(f"  {'별칭':10s} {'플래그':26s} {'byte':>4s}  FC 동작")
+    print("  " + "-" * 74)
+    seen = set()
+    for alias, et in ALIAS.items():
+        key = (et, alias)
+        if key in seen:
+            continue
+        seen.add(key)
+        pos = ErrorSendConfig.ERROR_FLAG_POSITIONS.get(et, '-')
+        mark = ' ⚠' if et in DANGEROUS else ''
+        print(f"  {alias:10s} {et.value:26s} {pos:>4}  {FC_ACTION.get(et, '')}{mark}")
+    print("\n  ⚠ 표시는 FC 가 즉시 착륙·복귀 동작에 들어가는 플래그입니다.")
