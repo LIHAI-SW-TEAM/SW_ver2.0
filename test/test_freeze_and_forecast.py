@@ -225,3 +225,26 @@ def test_freeze():
     # FC 회신 기본 OFF (shadow mode)
     check("FC 회신 기본 OFF (shadow mode)",
           FreezeMonitor(None).send_to_fc is False)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [2] 예측 엔진
+# ══════════════════════════════════════════════════════════════
+
+def model_path():
+    """HILS 재생 검증은 HILS 로 학습한 v3 모델로 한다 (v4 운용 모델은 test/test_forecast_v4.py)."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'config', 'forecast_model_hils_v3.json')
+
+
+def replay_forecast(name, write_hz=10.0):
+    eng = ForecastEngine(model_path(), write_hz=write_hz)  # 기본 트리거 0x14, 게이트 (2,)
+    writes = []
+    eng.set_write_sink(lambda p: writes.append(p))
+    last_gated = 0.0          # 게이팅이 열려 있던 마지막 시각
+    for t_s, tel in rows(name):
+        before = eng.stats['skipped_gate']
+        eng.on_telemetry(tel, 0x14, now=t_s)
+        if eng.stats['skipped_gate'] == before:
+            last_gated = t_s
+    return eng, writes, last_gated
