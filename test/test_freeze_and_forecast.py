@@ -248,3 +248,195 @@ def replay_forecast(name, write_hz=10.0):
         if eng.stats['skipped_gate'] == before:
             last_gated = t_s
     return eng, writes, last_gated
+
+
+def test_forecast():
+    print("\n[2] 예측 엔진 — HILS 재생")
+    eng0 = ForecastEngine(model_path())
+    check("모델 로드", eng0.enabled, f"지평 {eng0.horizon_s}s" if eng0.enabled else "실패")
+    if not eng0.enabled:
+        return
+    check("지평 2.0초", abs(eng0.horizon_s - 2.0) < 1e-9, f"{eng0.horizon_s}s")
+    check("타깃 4개", len(eng0.targets) == 4, ', '.join(eng0.targets))
+    check("예측 게이트는 mode[2] 만 (모델 학습 구간)",
+          eng0.allowed_flight_modes == (2,), str(eng0.allowed_flight_modes))
+    # 21개 피처가 모두 같은 패킷 주기의 값이 되도록 마지막 필요 메시지에서 트리거
+    check("트리거는 0x14 (피처가 필요한 마지막 메시지)",
+          eng0.trigger_message_id == 0x14, hex(eng0.trigger_message_id))
+
+    eng, writes, last_gated = replay_forecast('normal_05')   # 학습 미사용 비행
+    fc = [w for w in writes if w['measurement'] == FORECAST_MEASUREMENT]
+    ev = [w for w in writes if w['measurement'] == EVAL_MEASUREMENT]
+    check("예측 기록 발생", len(fc) > 100, f"{len(fc)}건")
+    check("잔차 기록 발생", len(ev) > 100, f"{len(ev)}건")
+
+    # ── 핵심: 예측은 미래 시각으로 기록되어야 한다
+    ahead = [w['time'] / 1e9 for w in fc]
+    # 기록 시점(now)은 payload 에 없으므로, 예측 시각이 항상 지평만큼 앞선지
+    # 잔차 기록 시각과 비교해 확인한다.
+    max_fc, max_ev = max(ahead), max(w['time'] / 1e9 for w in ev)
+    check("예측 시각이 잔차 시각보다 미래",
+          max_fc > max_ev, f"예측 max {max_fc:.2f}s > 잔차 max {max_ev:.2f}s")
+    # 예측선은 마지막 입력 시각보다 지평만큼 앞서 뻗어야 한다
+    check("예측이 마지막 입력보다 미래로 뻗음",
+          max_fc > last_gated,
+          f"예측 {max_fc:.2f}s vs 마지막입력 {last_gated:.2f}s "
+          f"(+{max_fc-last_gated:.2f}s)")
+
+    # ── 필드 이름 규약 (Grafana 쿼리가 의존한다)
+    names_fc = set(fc[0]['fields'].keys())
+    check("예측 필드명 pred_*",
+          names_fc == {f'pred_{t}' for t in eng.targets}, ', '.join(sorted(names_fc)))
+    names_ev = set(ev[-1]['fields'].keys())
+    want_ev = {f'resid_{t}' for t in eng.targets} | \
+              {f'resid_{t}_smooth' for t in eng.targets}
+    check("잔차 필드명 resid_* / resid_*_smooth", names_ev == want_ev,
+          f"{len(names_ev)}개")
+
+    # ── 숫자만 기록되어야 한다 (batch_writer 가 bool/str 을 스킵)
+    bad = [k for w in writes for k, v in w['fields'].items()
+           if isinstance(v, bool) or not isinstance(v, (int, float))]
+    check("필드가 전부 숫자형", not bad, f"위반: {bad[:3]}" if bad else "")
+
+    # ── 예측 정확도: 문서화된 2초 오차와 정합해야 한다
+    #    위치 0.49m · 고도 0.12m (학습 미사용 비행 기준)
+    acc = {t: [] for t in eng.targets}
+    for w in ev:
+        for t in eng.targets:
+            acc[t].append(w['fields'][f'resid_{t}'])
+    print()
+    print(f"  {'타깃':18s} {'평균잔차':>9s} {'문서값':>8s}")
+    print("  " + "-" * 40)
+    doc = {'gps_north_dist': 0.49, 'gps_east_dist': 0.49,
+           'altitude': 0.12, 'pitch': 1.5}
+    for t in eng.targets:
+        m = sum(acc[t]) / len(acc[t])
+        print(f"  {t:18s} {m:9.3f} {doc[t]:8.2f}")
+    pos = sum(acc['gps_north_dist']) / len(acc['gps_north_dist'])
+    check("위치 예측 오차가 문서값 3배 이내", pos < doc['gps_north_dist'] * 3,
+          f"{pos:.3f}m (문서 {doc['gps_north_dist']}m)")
+    alt = sum(acc['altitude']) / len(acc['altitude'])
+    check("고도 예측 오차가 1m 이내", alt < 1.0,
+          f"{alt:.3f}m (문서 {doc['altitude']}m)")
+
+    # ── 게이팅: 미션 구간 외에는 예측선을 그리지 않는다
+    check("게이팅으로 건너뛴 샘플 존재 (이·착륙 구간)",
+          eng.stats['skipped_gate'] > 0, f"{eng.stats['skipped_gate']:,}개")
+
+    # ── 단위 변환을 하지 않아야 한다 (실기가 이미 m/s²)
+    #    운영 InfluxDB 실측: 정지 상태 |acc| = 9.824 -> m/s² 확정.
+    #    field_definitions 의 'g' 선언이 틀렸다. 변환하면 9.8배 부풀려진다.
+    e2 = ForecastEngine(model_path())
+    t = FCTelemetryData()
+    t.acc_z = -9.824                     # 실기 정지 상태 값 (m/s²)
+    snap = e2._snapshot(t)
+    iz = e2.features.index('acc_z')
+    check("acc 는 변환 없이 그대로 들어간다", abs(snap[iz] - (-9.824)) < 1e-9,
+          f"{snap[iz]:.5f} (입력 -9.824 m/s²)")
+    check("변환 계수 1.0 · 변환 대상 없음",
+          ACC_G_TO_MS2 == 1.0 and not ACC_FIELDS,
+          f"계수={ACC_G_TO_MS2} 대상={ACC_FIELDS}")
+    ir = e2.features.index('roll')
+    t.roll = 12.34
+    snap = e2._snapshot(t)
+    check("다른 피처도 변환 없음", abs(snap[ir] - 12.34) < 1e-9, f"{snap[ir]}")
+
+    # ── 모델 파일이 없으면 조용히 비활성 (기존 동작 유지)
+    e3 = ForecastEngine('/nonexistent/model.json')
+    check("모델 없으면 비활성", e3.enabled is False)
+    e3.on_telemetry(FCTelemetryData(), 0x14)      # 예외 없이 통과해야 한다
+    check("비활성 상태에서 호출 안전", True)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [4] error_* 필드 (대시보드 패널 복구)
+# ══════════════════════════════════════════════════════════════
+
+# 운영 대시보드가 실제로 쿼리하는 필드들
+DASHBOARD_ERROR_FIELDS = (
+    'error_battery_critical', 'error_gps_weak',
+    'error_rc_disconnected', 'error_motor_imbalance',
+)
+
+
+def test_error_fields():
+    print("\n[4] error_* 필드 — 대시보드 패널 복구")
+    from error_detection.system_monitor import SystemMonitor
+    from error_detection.observation_monitor import ObservationMonitor
+    from config.error_config import ErrorType
+
+    sm = SystemMonitor()
+    f = sm.get_error_fields()
+
+    missing = [n for n in DASHBOARD_ERROR_FIELDS if n not in f]
+    check("대시보드가 쿼리하는 4개 필드 전부 생성", not missing,
+          f"누락 {missing}" if missing else ', '.join(DASHBOARD_ERROR_FIELDS))
+    check("모든 값이 int (bool 은 batch_writer 가 스킵)",
+          all(isinstance(v, int) and not isinstance(v, bool) for v in f.values()),
+          f"{len(f)}개 필드")
+    check("초기 상태는 전부 0 (자동 송신 차단 표시 error_fc_send_disabled 제외)",
+          all(v == 0 for k, v in f.items() if k != 'error_fc_send_disabled'))
+    check("v4 기본: 자동 송신 차단 → error_fc_send_disabled=1", f['error_fc_send_disabled'] == 1)
+    check("System Error History 정규식 /^error_/ 에 전부 매칭",
+          all(n.startswith('error_') for n in f))
+
+    # 룰 판정이 필드에 반영되는가
+    sm.error_sender.current_errors[ErrorType.GPS_ERROR] = True
+    sm.freeze_monitor._active['ACC'] = True              # v4: 동결 표시는 동결 그룹 상태
+    f = sm.get_error_fields()
+    check("GPS 판정 -> error_gps_weak=1", f['error_gps_weak'] == 1)
+    check("동결 판정 -> error_sensor_freeze=1", f['error_sensor_freeze'] == 1)
+    check("가속도 동결 -> error_acc_dropout=1 (v4)", f['error_acc_dropout'] == 1)
+    check("무관한 필드는 0 유지", f['error_battery_critical'] == 0)
+
+    # ── 모터 불균형: 쿼드(mot_5/6=0)에서 오탐이 없어야 한다
+    om = ObservationMonitor()
+    t = FCTelemetryData()
+    t.mot_1 = t.mot_2 = t.mot_3 = t.mot_4 = 1500
+    t.mot_5 = t.mot_6 = 0                      # 쿼드 = 0
+    for _ in range(40):
+        om.check(t, 0x17)
+    check("쿼드 mot_5/6=0 에 오탐 없음", not om.motor_imbalance,
+          f"spread={om.motor_spread:.0f}us active={om.active_motors}")
+
+    # 실제 불균형
+    t.mot_4 = 1700                             # 200us 차이 (임계 100us)
+    for _ in range(40):
+        om.check(t, 0x17)
+    check("실제 불균형 200us 감지", om.motor_imbalance,
+          f"spread={om.motor_spread:.0f}us")
+
+    # 디스암 시 판정 안 함
+    om2 = ObservationMonitor()
+    t2 = FCTelemetryData()
+    for _ in range(40):
+        om2.check(t2, 0x17)                    # 전부 0
+    check("디스암(모터 전부 0) 시 불균형 판정 안 함", not om2.motor_imbalance,
+          f"active={om2.active_motors}")
+
+    # ── RC: 필드 미채움 상태에서는 두절로 보고하지 않는다
+    om3 = ObservationMonitor()
+    t3 = FCTelemetryData()
+    t3.mot_1, t3.rc_status = 1500, 0           # 항상 0 = FC 미채움 가능성
+    for _ in range(60):
+        om3.check(t3, 0x16)
+    check("rc_status 미채움 시 두절 보고 안 함", not om3.rc_disconnected,
+          f"populated={om3.rc_field_populated}")
+
+    # 한 번 채워진 뒤 0 이 되면 두절로 본다
+    t3.rc_status = 1
+    for _ in range(10):
+        om3.check(t3, 0x16)
+    check("rc_status 정상 관측 후 populated 인지", om3.rc_field_populated)
+    t3.rc_status = 0
+    for _ in range(60):
+        om3.check(t3, 0x16)
+    check("채워진 뒤 0 이면 두절 감지", om3.rc_disconnected)
+
+    # FC 전송을 하지 않는다 (RC/MOTOR 는 enabled=False 의도 존중)
+    before = dict(sm.error_sender.current_errors)
+    sm.observation_monitor._rc.state = True
+    sm.observation_monitor._motor.state = True
+    sm.get_error_fields()
+    check("관측 플래그는 FC 에러 상태를 바꾸지 않음",
+          dict(sm.error_sender.current_errors) == before)
