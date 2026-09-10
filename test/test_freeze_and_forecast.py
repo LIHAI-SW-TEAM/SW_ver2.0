@@ -465,3 +465,134 @@ class FakeSerial:
 def _flags_of(frame):
     """20B 패킷에서 세워진 바이트 위치 목록."""
     return [p for p in range(3, 10) if frame[p] == 1]
+
+
+def test_manual_error():
+    print("\n[5] FC 전송 차단 + 수동 주입")
+    import tempfile
+    from error_detection.system_monitor import SystemMonitor
+    from communication.manual_error_command import ManualErrorCommand
+    from config.error_config import ErrorType, ErrorSendConfig
+
+    # ── 자동 전송 차단 상태
+    sm = SystemMonitor(send_to_fc=False)
+    fs = FakeSerial()
+    sm.error_sender.serial_conn = fs
+    sm.set_alert_sink(lambda p: None)
+
+    check("send_to_fc=False -> send_enabled False",
+          sm.error_sender.send_enabled is False)
+
+    t = FCTelemetryData()
+    t.mot_1, t.flight_mode, t.voltage, t.gps_num_sv = 1500, 1, 90.0, 5
+    for i in range(300):
+        sm.check_all_systems(t, 0x11, now=i * 0.01)  # 10 ms 주기 · 위성 5개 3 s -> GPS 이상 (v4: 1 s 지속)
+
+    check("차단 상태에서 FC 전송 없음", len(fs.frames) == 0, f"{len(fs.frames)}프레임")
+    check("그래도 감지 상태는 기록됨",
+          sm.error_sender.current_errors[ErrorType.GPS_ERROR] is True)
+    check("차단 횟수 집계됨", sm.error_sender.suppressed_count >= 1,
+          f"{sm.error_sender.suppressed_count}회")
+    f = sm.get_error_fields()
+    check("error_gps_weak=1 로 Grafana 에 노출", f['error_gps_weak'] == 1)
+    check("error_fc_send_disabled=1 로 차단 상태 노출",
+          f['error_fc_send_disabled'] == 1)
+
+    # ── 수동 주입은 차단과 무관하게 전송 — v4 기본 펄스: 에러 ×3 → 100 ms → 정상 ×3
+    with tempfile.TemporaryDirectory() as td:
+        cmd_path = os.path.join(td, 'fc_error_cmd.json')
+        mc = ManualErrorCommand(sm.error_sender, cmd_path)
+
+        before = len(fs.frames)
+        with open(cmd_path, 'w', encoding='utf-8') as fh:
+            json.dump({'flags': {'imu_error': 1}}, fh)
+        res = mc.apply_once()
+        check("수동 주입 결과 'sent'", res == 'sent', res)
+        check("차단 상태에서도 실제 전송됨", len(fs.frames) > before,
+              f"{len(fs.frames)-before}프레임")
+        check("펄스 1단계: 에러 패킷 ×3 즉시",
+              len(fs.frames) - before == ErrorSendConfig.ERROR_SEND_REPEAT,
+              f"{len(fs.frames)-before}회")
+
+        last = fs.frames[-1]
+        pos_imu = ErrorSendConfig.ERROR_FLAG_POSITIONS[ErrorType.IMU_ERROR]
+        check(f"IMU 바이트({pos_imu}) 세워짐", last[pos_imu] == 1)
+        chk = 0
+        for i in range(19):
+            chk ^= last[i]
+        check("헤더·체크섬 정상",
+              last[0] == 0x47 and last[1] == 0x53 and last[2] == 0x10 and last[19] == chk,
+              ' '.join(f'{b:02X}' for b in last))
+        import time as _time
+        sm.error_sender.tick(_time.monotonic() + 0.05)
+        check("100 ms 전에는 정상 패킷 아직 안 나감", len(fs.frames) - before == 3)
+        sm.error_sender.tick(_time.monotonic() + 0.11)
+        check("펄스 2단계: 100 ms 뒤 정상 패킷(전부 0) ×3",
+              len(fs.frames) - before == 6 and all(_flags_of(x) == [] for x in fs.frames[-3:]),
+              f"{len(fs.frames)-before}회")
+        check("펄스는 상태를 남기지 않음 (manual_flags 비어 있음)", not sm.error_sender.manual_flags)
+
+        # hold 방식(v3 호환)은 상태 유지
+        with open(cmd_path + '.h', 'w', encoding='utf-8') as fh:
+            json.dump({'flags': {'imu_error': 1}, 'mode': 'hold'}, fh)
+        os.replace(cmd_path + '.h', cmd_path)
+        mc.apply_once()
+        check("hold 방식 → manual_flags 에 기록 · IMU 비트 유지",
+              ErrorType.IMU_ERROR in sm.error_sender.manual_flags and fs.frames[-1][pos_imu] == 1)
+
+        # 명령 파일이 소비되어 재발화하지 않는다
+        check("명령 파일 소비됨", not os.path.exists(cmd_path))
+        applied = [p for p in os.listdir(td) if p.endswith('.sent')]
+        check("결과 접미사로 이력 남김", len(applied) >= 1,
+              applied[0] if applied else '없음')
+        check("재실행 시 아무 일 없음", mc.apply_once() == 'none')
+        for x in os.listdir(td):
+            if x.endswith('.sent'):
+                os.remove(os.path.join(td, x))
+
+        # ── 잘못된 명령
+        with open(cmd_path, 'w', encoding='utf-8') as fh:
+            fh.write('{ not json')
+        check("깨진 JSON -> 'bad'", mc.apply_once() == 'bad')
+        with open(cmd_path, 'w', encoding='utf-8') as fh:
+            json.dump({'flags': {'없는플래그': 1}}, fh)
+        check("알 수 없는 플래그만 있으면 'bad'", mc.apply_once() == 'bad')
+
+        # ── 전체 해제는 차단과 무관하게 전송 (안전 방향)
+        n = len(fs.frames)
+        with open(cmd_path, 'w', encoding='utf-8') as fh:
+            json.dump({'clear': True}, fh)
+        check("clear 결과 'cleared'", mc.apply_once() == 'cleared')
+        check("해제도 전송됨", len(fs.frames) > n)
+        check("해제 패킷은 플래그 전부 0", _flags_of(fs.frames[-1]) == [],
+              str(_flags_of(fs.frames[-1])))
+        check("manual_flags 비워짐", not sm.error_sender.manual_flags)
+
+        # ── 시리얼 미연결이면 'failed'
+        sm.error_sender.serial_conn = None
+        with open(cmd_path, 'w', encoding='utf-8') as fh:
+            json.dump({'flags': {'imu_error': 1}}, fh)
+        check("시리얼 미연결 -> 'failed'", mc.apply_once() == 'failed')
+
+    # ── 전송 활성 상태에서는 자동 전송이 정상 동작
+    from config.system_config import ErrorReportingConfig
+    er2 = ErrorReportingConfig(); er2.send_to_fc = True; er2.auto_send = {k: True for k in er2.auto_send}
+    sm2 = SystemMonitor(error_config=er2)
+    fs2 = FakeSerial()
+    sm2.error_sender.serial_conn = fs2
+    sm2.set_alert_sink(lambda p: None)
+    t2 = FCTelemetryData()
+    t2.mot_1, t2.flight_mode, t2.voltage, t2.gps_num_sv = 1500, 1, 90.0, 5
+    for i in range(300):
+        sm2.check_all_systems(t2, 0x11, now=i * 0.01)
+    check("send_to_fc=True 면 자동 전송됨 (펄스 에러×3 + 정상×3)", len(fs2.frames) == 6
+          and fs2.frames[0][4] == 1 and _flags_of(fs2.frames[-1]) == [], f"{len(fs2.frames)}프레임")
+    for i in range(300, 600):
+        sm2.check_all_systems(t2, 0x11, now=i * 0.01)
+    check("이상이 계속돼도 펄스를 반복하지 않음", len(fs2.frames) == 6, f"{len(fs2.frames)}프레임")
+    check("활성 시 error_fc_send_disabled=0",
+          sm2.get_error_fields()['error_fc_send_disabled'] == 0)
+    check("v4 기본값은 차단 (설정 누락 시 자동 송신 안 함)", SystemMonitor().error_sender.send_enabled is False)
+    er3 = ErrorReportingConfig(); er3.send_to_fc = True                 # 주 스위치만 켬
+    check("주 스위치만 켜고 판정별 스위치를 안 켜면 송신 안 함 (기본 false)",
+          not any(SystemMonitor(error_config=er3).error_sender.allowed(k) for k in er3.auto_send))
