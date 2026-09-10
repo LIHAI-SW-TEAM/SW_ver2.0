@@ -440,3 +440,28 @@ def test_error_fields():
     sm.get_error_fields()
     check("관측 플래그는 FC 에러 상태를 바꾸지 않음",
           dict(sm.error_sender.current_errors) == before)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [5] FC 전송 차단 + 수동 주입
+# ══════════════════════════════════════════════════════════════
+
+class FakeSerial:
+    """시리얼 대체 — 쓰기 내용을 모아둔다."""
+    def __init__(self):
+        self.frames = []
+        self.is_open = True
+
+    def write(self, b):
+        self.frames.append(bytes(b))
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.is_open = False
+
+
+def _flags_of(frame):
+    """20B 패킷에서 세워진 바이트 위치 목록."""
+    return [p for p in range(3, 10) if frame[p] == 1]
