@@ -596,3 +596,101 @@ def test_manual_error():
     er3 = ErrorReportingConfig(); er3.send_to_fc = True                 # 주 스위치만 켬
     check("주 스위치만 켜고 판정별 스위치를 안 켜면 송신 안 함 (기본 false)",
           not any(SystemMonitor(error_config=er3).error_sender.allowed(k) for k in er3.auto_send))
+
+
+# ══════════════════════════════════════════════════════════════
+#  [3] Grafana 계약
+# ══════════════════════════════════════════════════════════════
+
+# Grafana 에서 시간으로 렌더링되는 단위 ID.
+# 특히 "m" 은 분(minutes)이다 — 미터로 착각해 쓰면 y축이 시간으로 표시된다.
+# 미터는 "lengthm", 도는 "degree".
+GRAFANA_TIME_UNITS = {'ns', 'us', 'µs', 'ms', 's', 'm', 'h', 'd',
+                      'dtdurations', 'dtdurationms', 'dtdurationhms'}
+
+
+def test_grafana_units():
+    """물리량 패널에 시간 단위 ID 가 붙어 있지 않은지 검사."""
+    print("\n[6] Grafana 단위 ID 검사")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    dash_dir = os.path.join(root, 'dashboards')
+    if not os.path.isdir(dash_dir):
+        print("  SKIP  dashboards/ 없음")
+        return
+
+    offenders = []
+    checked = 0
+    for fn in sorted(os.listdir(dash_dir)):
+        if not fn.endswith('.json'):
+            continue
+        with open(os.path.join(dash_dir, fn), encoding='utf-8') as f:
+            d = json.load(f)
+        for pan in d.get('panels', []):
+            if pan.get('type') == 'row':
+                continue
+            unit = (pan.get('fieldConfig') or {}).get('defaults', {}).get('unit')
+            if not unit:
+                continue
+            checked += 1
+            if unit in GRAFANA_TIME_UNITS:
+                offenders.append(f"{fn} id{pan.get('id')} unit={unit!r} "
+                                 f"({str(pan.get('title'))[:28]})")
+
+    check(f"시간 단위 오용 없음 ({checked}개 패널 검사)", not offenders,
+          "; ".join(offenders) if offenders else "전부 정상")
+    if offenders:
+        for o in offenders:
+            print(f"        └ {o}   <- 미터라면 'lengthm' 을 쓸 것")
+
+
+def test_grafana_contract():
+    print("\n[3] Grafana 대시보드 계약")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    dash_dir = os.path.join(root, 'dashboards')
+    # Jetson 배포 시 dashboards/ 는 제외하는 경우가 많다 (Grafana 에만 임포트하면 됨)
+    if not os.path.isdir(dash_dir):
+        print("  SKIP  dashboards/ 없음 — 배포본에서 제외된 것으로 보인다")
+        return
+    for fn in sorted(os.listdir(dash_dir)):
+        if not fn.endswith('.json'):
+            continue
+        with open(os.path.join(dash_dir, fn), encoding='utf-8') as f:
+            d = json.load(f)
+        # 대시보드가 아닌 '패널 조각' 파일은 건너뛴다 (time 키가 없다)
+        if 'time' not in d:
+            print(f"  --    {fn}: 패널 조각 파일 (대시보드 아님)")
+            continue
+        rng = d.get('time', {})
+        to = str(rng.get('to', ''))
+        uses_forecast = FORECAST_MEASUREMENT in json.dumps(d)
+        if uses_forecast:
+            check(f"{fn}: 예측 패널이 있으면 시간범위가 미래까지",
+                  to.startswith('now+'),
+                  f'to="{to}"  <- 미래 점이 안 보인다' if not to.startswith('now+')
+                  else f'to="{to}"')
+        else:
+            print(f"  --    {fn}: 예측 패널 없음 (to=\"{to}\")")
+
+
+# ══════════════════════════════════════════════════════════════
+
+if __name__ == '__main__':
+    print("=" * 74)
+    print("센서 동결 모니터 + 예측 엔진 검증")
+    print("=" * 74)
+
+    if BASE is None:
+        print("\nHILS 데이터를 찾을 수 없습니다 (../../HILS_시뮬레이션) — 재생 검증 생략")
+    else:
+        test_freeze()
+        test_forecast()
+    test_error_fields()
+    test_manual_error()
+    test_grafana_units()
+    test_grafana_contract()
+
+    print("\n" + "=" * 74)
+    total = PASS + FAIL
+    print(f"결과: {PASS}/{total} PASS" + (f"  ({FAIL} FAIL)" if FAIL else "  — 전부 통과"))
+    print("=" * 74)
+    sys.exit(1 if FAIL else 0)
