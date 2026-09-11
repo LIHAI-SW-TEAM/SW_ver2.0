@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""
+error_detection/route_monitor.py
+웨이포인트 경로 이탈 감지
+
+■ 동작
+
+  비행 전에 FC 가 웨이포인트 목록을 1회 보낸다(0x18 MISSION_WP, 프레임당 1점).
+  비행 중에는 0x11(GPS1) 의 위도·경도를 받을 때마다, 현재 위치에서
+  "홈 → WP1 → WP2 → … → WPn" 폴리라인까지의 최단 수평거리(cross-track)를 구한다.
+  그 거리가 threshold_m(기본 20 m)을 trigger_s 동안 계속 넘으면 경로 이탈 경보를 낸다.
+  clear_m 아래로 clear_s 동안 들어오면 해제한다(히스테리시스).
+
+     WP1 ────────── WP2
+      │               │      ● 현재 위치
+      │  ← 20 m →     │      최단거리 = 가장 가까운 구간까지의 수직거리
+     홈              WP3     (구간 밖이면 가까운 끝점까지의 거리)
+
+■ 왜 "현재 구간 추적"이 아니라 "전체 폴리라인 최단거리"인가
+
+  FC 가 지금 몇 번째 웨이포인트로 가고 있는지는 패킷에 없다. 구간을 추정하면
+  웨이포인트 도착 판정이 어긋나는 순간 멀쩡한 비행을 이탈로 오판한다.
+  전체 폴리라인 최단거리는 추정이 필요 없어 오탐이 없다. 대신 "다른 구간 근처로
+  지름길을 가는" 이상은 놓칠 수 있다(한계, docs 참고).
+
+■ 게이팅 — 판정하지 않는 구간
+
+  - 미션 미수신                         -> 기준 경로가 없음
+  - 디스암(mot_1 < min_motor_pwm)        -> 지상
+  - GPS 위성 수 부족 / 위경도 0          -> 위치를 믿을 수 없음 (GPS 상실은 다른 규칙 담당)
+  - flight_mode 가 허용 목록 밖           -> 이륙·RTL·착륙은 FC 가 의도적으로 경로를 떠난다
+    (FC 가 flight_mode 를 한 번도 채우지 않았으면 아밍만으로 판정 — freeze_monitor 와 동일 규칙)
+
+■ FC 회신 (v4)
+
+  감지·로그·InfluxDB(error_route_deviation, route_xtrack_m)·fc_alerts 는 항상 동작한다.
+  FC 송신은 ErrorSender 가 결정한다: error_reporting.send_to_fc + auto_send.route (기본 차단).
+  켜면 Position_Control_Error(Byte 9) 를 펄스로 보낸다(에러 ×3 → 100 ms → 정상 ×3).
+■ 기준 (v4): 20 m 초과가 5 s 지속, 비행모드 Auto(1) 에서만 판정.
+"""
+
+import json
+import math
+import os
+import struct
+import time
+import logging
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from config.error_config import ErrorType
+
+EARTH_RADIUS_M = 6_371_000.0
+
+# 0x18 MISSION_WP 프레임 (FC -> Jetson, 비행 전) — 프레임 byte 기준 (페이로드 = byte 3~18)
+#   byte 3     wp_index   u8    0 부터
+#   byte 4     wp_count   u8    전체 웨이포인트 수 (1 ~ MAX_WAYPOINTS)
+#   byte 5-8   latitude   s32   x1e-7 deg
+#   byte 9-12  longitude  s32   x1e-7 deg
+#   byte 13-14 altitude   s16   x0.1 m (0x10 Altitude 와 같은 NED 규약 — 참고용, 판정에 미사용)
+#   byte 15-16 mission_id u16   업로드마다 FC 가 바꾸는 번호
+#   byte 17-18 list_crc   u16   목록 전체 CRC-16/CCITT-FALSE (기본 필수. require_crc=false 일 때만 0=생략)
+#                               = 모든 WP 의 byte 5~14(10 B)를 index 순으로 이어붙인 값의 CRC
+#   byte 19    checksum         기존 프레임 XOR
+# FC 는 목록 전체를 비행 전에 3회 이상 반복 송신할 것을 권장한다(프레임 유실 대비).
+MISSION_WP_MSG_ID = 0x18
+MAX_WAYPOINTS = 100
+ASSEMBLY_TIMEOUT_S = 5.0
+_WP_STRUCT = struct.Struct('<BBllhHH')         # 16 바이트 (페이로드 전체)
+
+# route_mission_state 값
+MISSION_NONE, MISSION_RECEIVING, MISSION_READY, MISSION_ERROR = 0, 1, 2, 3
+
+
+def crc16_ccitt(data: bytes, crc: int = 0xFFFF) -> int:
+    """CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, 반사 없음, xorout 0)."""
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else (crc << 1)
+            crc &= 0xFFFF
+    return crc
