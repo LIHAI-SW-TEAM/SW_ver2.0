@@ -79,3 +79,20 @@ def crc16_ccitt(data: bytes, crc: int = 0xFFFF) -> int:
             crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else (crc << 1)
             crc &= 0xFFFF
     return crc
+
+
+def mission_list_crc(raw_points: Sequence[bytes]) -> int:
+    """웨이포인트별 10 B(lat s32, lon s32, alt s16 — 리틀엔디안)를 index 순으로 이은 CRC."""
+    return crc16_ccitt(b''.join(raw_points))
+
+
+# ══════════════════════════════════════════════════════════════════
+#  기하 (순수 함수)
+# ══════════════════════════════════════════════════════════════════
+
+def latlon_to_local(lat: float, lon: float,
+                    ref_lat: float, ref_lon: float) -> Tuple[float, float]:
+    """기준점 대비 (north_m, east_m). 수 km 범위에서 충분히 정확한 등거리 근사."""
+    north = math.radians(lat - ref_lat) * EARTH_RADIUS_M
+    east = math.radians(lon - ref_lon) * EARTH_RADIUS_M * math.cos(math.radians((lat + ref_lat) / 2.0))
+    return north, east
