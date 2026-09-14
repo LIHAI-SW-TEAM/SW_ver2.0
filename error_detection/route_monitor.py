@@ -151,3 +151,33 @@ class WaypointAssembler:
     - list_crc 가 0 이 아니면 완성 시 검증한다. 불일치면 폐기.
     - 마지막 프레임 후 ASSEMBLY_TIMEOUT_S 가 지나도 미완성이면 누락 index 를 경고한다.
     """
+
+    def __init__(self, logger: Optional[logging.Logger] = None, require_crc: bool = True):
+        self.logger = logger or logging.getLogger(__name__)
+        # True: list_crc 를 항상 검증한다(0 도 값으로 취급). False: 0 이면 검증 생략(시험용).
+        # CRC 없이는 같은 mission_id 의 서로 다른 목록 프레임이 섞여도 알 수 없다.
+        self.require_crc = bool(require_crc)
+        self.mission_id: Optional[int] = None
+        self.count = 0
+        self.crc = 0
+        self.points: Dict[int, dict] = {}
+        self.frames = 0
+        self.rejected = 0
+        self.errors = 0
+        self.last_frame_t = 0.0
+        self.state = MISSION_NONE
+        self._timeout_warned = False
+
+    @staticmethod
+    def decode(payload: bytes) -> Optional[dict]:
+        if len(payload) < _WP_STRUCT.size:
+            return None
+        idx, cnt, lat, lon, alt, mid, crc = _WP_STRUCT.unpack_from(payload, 0)
+        return {'index': idx, 'count': cnt, 'lat': lat * 1e-7, 'lon': lon * 1e-7,
+                'alt': alt * 0.1, 'mission_id': mid, 'crc': crc,
+                'raw': bytes(payload[2:12])}
+
+    def _restart(self, f):
+        self.mission_id, self.count, self.crc = f['mission_id'], f['count'], f['crc']
+        self.points = {}
+        self._timeout_warned = False
