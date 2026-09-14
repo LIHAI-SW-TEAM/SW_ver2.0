@@ -96,3 +96,58 @@ def latlon_to_local(lat: float, lon: float,
     north = math.radians(lat - ref_lat) * EARTH_RADIUS_M
     east = math.radians(lon - ref_lon) * EARTH_RADIUS_M * math.cos(math.radians((lat + ref_lat) / 2.0))
     return north, east
+
+
+def point_to_segment(px: float, py: float, ax: float, ay: float,
+                     bx: float, by: float) -> float:
+    """점 P 에서 선분 AB 까지 최단거리."""
+    abx, aby = bx - ax, by - ay
+    seg2 = abx * abx + aby * aby
+    if seg2 == 0.0:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * abx + (py - ay) * aby) / seg2))
+    return math.hypot(px - (ax + t * abx), py - (ay + t * aby))
+
+
+def segment_info(p: Tuple[float, float], a: Tuple[float, float],
+                 b: Tuple[float, float]) -> Tuple[float, float]:
+    """(최단거리, 투영 위치 t). t<0 = 시작점 이전, t>1 = 끝점 지남."""
+    abx, aby = b[0] - a[0], b[1] - a[1]
+    seg2 = abx * abx + aby * aby
+    if seg2 == 0.0:
+        return math.hypot(p[0] - a[0], p[1] - a[1]), 1.0
+    t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / seg2
+    tc = max(0.0, min(1.0, t))
+    return math.hypot(p[0] - (a[0] + tc * abx), p[1] - (a[1] + tc * aby)), t
+
+
+def distance_to_polyline(p: Tuple[float, float],
+                         pts: Sequence[Tuple[float, float]]) -> Tuple[float, int]:
+    """폴리라인 최단거리와 그 구간 번호(0 = pts[0]→pts[1]). 점 1개면 그 점까지 거리."""
+    if not pts:
+        return float('inf'), -1
+    if len(pts) == 1:
+        return math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]), 0
+    best, seg = float('inf'), -1
+    for i in range(len(pts) - 1):
+        d = point_to_segment(p[0], p[1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+        if d < best:
+            best, seg = d, i
+    return best, seg
+
+
+# ══════════════════════════════════════════════════════════════════
+#  0x18 프레임 조립
+# ══════════════════════════════════════════════════════════════════
+
+class WaypointAssembler:
+    """0x18 프레임을 모아 완전한 웨이포인트 목록을 만든다.
+
+    - 같은 mission_id 의 0..count-1 이 모두 모이면 완성(순서 무관).
+    - 같은 index 가 **같은 내용**으로 다시 오면 무시(반복 송신 허용),
+      **다른 내용**이면 서로 다른 목록이 섞인 것이므로 그 목록을 폐기한다.
+    - mission_id 가 바뀌면 새 업로드로 보고 처음부터 다시 모은다.
+    - 같은 mission_id 인데 count/list_crc 가 바뀌면 깨진 업로드로 보고 다시 모은다.
+    - list_crc 가 0 이 아니면 완성 시 검증한다. 불일치면 폐기.
+    - 마지막 프레임 후 ASSEMBLY_TIMEOUT_S 가 지나도 미완성이면 누락 index 를 경고한다.
+    """
