@@ -238,3 +238,14 @@ class WaypointAssembler:
                 f"웨이포인트 목록 미완성: mission_id={self.mission_id} "
                 f"{len(self.points)}/{self.count} 수신, 누락 index={self.missing()[:20]} "
                 f"— FC 재전송 필요. 그때까지 경로 이탈 판정 안 함")
+
+    def missing(self) -> List[int]:
+        return [i for i in range(self.count) if i not in self.points]
+
+
+# ══════════════════════════════════════════════════════════════════
+#  모니터
+# ══════════════════════════════════════════════════════════════════
+
+class RouteMonitor:
+    """웨이포인트 경로 이탈 모니터."""
