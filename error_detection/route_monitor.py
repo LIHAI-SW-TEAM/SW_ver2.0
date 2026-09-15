@@ -181,3 +181,60 @@ class WaypointAssembler:
         self.mission_id, self.count, self.crc = f['mission_id'], f['count'], f['crc']
         self.points = {}
         self._timeout_warned = False
+
+    def add(self, payload: bytes, now: float) -> Optional[dict]:
+        """프레임 1개 반영. 목록이 완성·검증되면 {'mission_id', 'waypoints'} 반환."""
+        f = self.decode(payload)
+        self.frames += 1
+        self.last_frame_t = now
+        if (f is None or not (1 <= f['count'] <= MAX_WAYPOINTS) or f['index'] >= f['count']
+                or not (-90.0 <= f['lat'] <= 90.0) or not (-180.0 <= f['lon'] <= 180.0)
+                or (f['lat'] == 0.0 and f['lon'] == 0.0)):
+            self.rejected += 1
+            return None
+
+        if (f['mission_id'] != self.mission_id or f['count'] != self.count
+                or f['crc'] != self.crc or not self.points and self.state != MISSION_RECEIVING):
+            self._restart(f)
+        self.state = MISSION_RECEIVING
+
+        prev = self.points.get(f['index'])
+        if prev is not None and prev['raw'] != f['raw']:
+            self.errors += 1
+            self.state = MISSION_ERROR
+            self.logger.error(
+                f"웨이포인트 목록 충돌: mission_id={f['mission_id']} index={f['index']} 의 "
+                f"좌표가 서로 다르게 수신됨 — 목록 폐기, 재전송 대기")
+            self.points = {}
+            return None
+        self.points[f['index']] = f
+
+        if len(self.points) < self.count:
+            return None
+
+        raw = [self.points[i]['raw'] for i in range(self.count)]
+        if (self.require_crc or self.crc) and mission_list_crc(raw) != self.crc:
+            self.errors += 1
+            self.state = MISSION_ERROR
+            self.logger.error(
+                f"웨이포인트 목록 CRC 불일치: mission_id={self.mission_id} "
+                f"수신 0x{self.crc:04X} / 계산 0x{mission_list_crc(raw):04X} — 목록 폐기")
+            self.points = {}
+            return None
+
+        wps = [{'lat': self.points[i]['lat'], 'lon': self.points[i]['lon'],
+                'alt': self.points[i]['alt']} for i in range(self.count)]
+        self.state = MISSION_READY
+        self.points = {}           # 반복 송신된 같은 목록은 RouteMonitor 가 동일 미션으로 무시
+        return {'mission_id': self.mission_id, 'waypoints': wps,
+                'crc_checked': bool(self.require_crc or self.crc)}
+
+    def poll(self, now: float):
+        """미완성 목록이 타임아웃되면 누락 index 를 한 번 경고한다."""
+        if (self.state == MISSION_RECEIVING and self.points and not self._timeout_warned
+                and now - self.last_frame_t > ASSEMBLY_TIMEOUT_S):
+            self._timeout_warned = True
+            self.logger.warning(
+                f"웨이포인트 목록 미완성: mission_id={self.mission_id} "
+                f"{len(self.points)}/{self.count} 수신, 누락 index={self.missing()[:20]} "
+                f"— FC 재전송 필요. 그때까지 경로 이탈 판정 안 함")
