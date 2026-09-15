@@ -249,3 +249,103 @@ class WaypointAssembler:
 
 class RouteMonitor:
     """웨이포인트 경로 이탈 모니터."""
+
+    def __init__(self, error_sender=None, send_to_fc: bool = False,
+                 threshold_m: float = 20.0, clear_m: float = 15.0,
+                 trigger_s: float = 1.0, clear_s: float = 2.0,
+                 allowed_flight_modes: Optional[Sequence[int]] = (2,),
+                 min_motor_pwm: int = 1, min_num_sv: int = 6,
+                 include_home: bool = True, gps_stale_s: float = 0.5,
+                 enabled: bool = True, save_dir: Optional[str] = None,
+                 mode: str = 'progress', settle_s: float = 2.0,
+                 capture_m: float = 5.0, jump_confirm_s: float = 0.5,
+                 require_crc: bool = True):
+        self.logger = logging.getLogger(__name__)
+        self.error_sender = error_sender
+        self.send_to_fc = bool(send_to_fc)
+        self.enabled = bool(enabled)
+
+        # ── 설정값 검증 (잘못된 값이면 기본값으로 되돌리고 경고)
+        def pos(name, v, default):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = -1.0
+            if v > 0:
+                return v
+            self.logger.warning(f"route_monitor.{name}={v!r} 은 양수가 아님 — 기본값 {default} 사용")
+            return default
+
+        def nonneg(name, v, default):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = -1.0
+            if v >= 0:
+                return v
+            self.logger.warning(f"route_monitor.{name}={v!r} 은 음수 — 기본값 {default} 사용")
+            return default
+
+        self.threshold_m = pos('threshold_m', threshold_m, 20.0)
+        self.clear_m = min(pos('clear_m', clear_m, 15.0), self.threshold_m)
+        self.trigger_s = nonneg('trigger_s', trigger_s, 1.0)
+        self.clear_s = nonneg('clear_s', clear_s, 2.0)
+        settle_s = nonneg('settle_s', settle_s, 2.0)
+        gps_stale_s = pos('gps_stale_s', gps_stale_s, 0.5)
+        # progress 모드: 앞 구간으로 "건너뛰기"는 그 구간에 capture_m 이내로 jump_confirm_s 동안
+        # 붙어 있을 때만 한다. (순간 GPS 오차로 평행한 미래 구간에 잘못 넘어가면 되돌아올 수 없어
+        #  정상 비행이 영구 오경보가 된다 — codex 2차 리뷰 지적)
+        self.capture_m = min(pos('capture_m', capture_m, 5.0), self.clear_m)
+        self.jump_confirm_s = nonneg('jump_confirm_s', jump_confirm_s, 0.5)
+        self._jump_cand: Optional[Tuple[int, float]] = None
+        if isinstance(allowed_flight_modes, int):
+            allowed_flight_modes = (allowed_flight_modes,)
+        self.allowed_flight_modes = tuple(allowed_flight_modes) if allowed_flight_modes else None
+        self.min_motor_pwm = int(min_motor_pwm)
+        self.min_num_sv = int(min_num_sv)
+        self.include_home = bool(include_home)
+        self.gps_stale_s = float(gps_stale_s)
+        self.save_dir = save_dir
+        # 게이트가 열린 직후(미션 진입·GPS 재획득·Jetson 재시작) 이 시간 동안은 판정을 유예한다
+        self.settle_s = float(settle_s)
+        self._gate_since: Optional[float] = None
+        # 'progress': 현재 구간(+다음 구간)까지 거리. 구간은 앞으로만 진행 — 미션 구역 안쪽
+        #             가로지르기·되돌아가기도 잡는다.
+        # 'nearest' : 전체 폴리라인 최단거리. 구간 추적이 필요 없지만 구역 안쪽 이탈은 못 잡는다.
+        self.mode = mode if mode in ('progress', 'nearest') else 'progress'
+        self._seg_k: Optional[int] = None       # progress 모드의 현재 구간
+
+        self.assembler = WaypointAssembler(self.logger, require_crc=require_crc)
+        self.waypoints: List[dict] = []         # [{'lat','lon','alt'}]
+        self.mission_id: Optional[int] = None
+        self.mission_source = ''                # 'fc' | 'file'
+        self._pending: Optional[dict] = None    # 비행 중 수신된 새 미션 (디스암 후 적용)
+
+        self.home: Optional[Tuple[float, float]] = None
+        self._fixed_home: Optional[Tuple[float, float]] = None   # 미션 파일에 명시된 홈
+        self._ref: Optional[Tuple[float, float]] = None
+        self._route_local: List[Tuple[float, float]] = []
+        self.route_version = 0
+
+        self._armed = False
+        self._last_gps_t: Optional[float] = None
+        self._over_since: Optional[float] = None
+        self._under_since: Optional[float] = None
+
+        self.active = False                     # 경보 상태
+        self.gate_open = False
+        self.xtrack_m = 0.0
+        self.segment = -1
+        self.max_xtrack_m = 0.0
+        self.alert_count = 0
+        self.next_wp_m = 0.0          # 다음 웨이포인트까지 수평거리
+        self.next_wp_no = 0           # 다음 웨이포인트 번호 (1 부터, 0 = 없음)
+
+        self.alert_sink: Optional[Callable[[dict], None]] = None
+        self._wall = time.time()                # 마지막 check() 의 벽시계 (경보 기록 시각)
+
+        # 진단: 아밍 중 관측된 flight_mode 값과, 게이트가 한 번도 안 열린 채 흐른 시간
+        self.seen_flight_modes = set()
+        self._armed_since: Optional[float] = None
+        self._gate_ever_open = False
+        self._gate_warned = False
