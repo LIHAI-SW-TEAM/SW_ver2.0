@@ -432,3 +432,52 @@ class RouteMonitor:
         if source == 'fc':
             self._save_mission()
         return True
+
+    def _save_mission(self):
+        """FC 에서 받은 미션을 기록으로 남긴다 (사후 분석·재현용)."""
+        if not self.save_dir:
+            return
+        try:
+            os.makedirs(self.save_dir, exist_ok=True)
+            p = os.path.join(self.save_dir, f"mission_fc_{time.strftime('%Y%m%d_%H%M%S')}.json")
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump({'mission_id': self.mission_id, 'waypoints': self.waypoints},
+                          f, ensure_ascii=False, indent=1)
+        except Exception as e:
+            self.logger.error(f"미션 기록 실패: {e}")
+
+    def plan_points(self) -> List[dict]:
+        """Grafana 지도용 계획 경로 점 목록 (홈 포함 시 index 0 = 홈)."""
+        out = []
+        if self.include_home and self.home:
+            out.append({'kind': 'home', 'lat': self.home[0], 'lon': self.home[1]})
+        out += [{'kind': 'wp', 'lat': w['lat'], 'lon': w['lon']} for w in self.waypoints]
+        return out
+
+    def _rebuild_route(self):
+        self.route_version += 1            # 경로(홈 포함)가 바뀔 때마다 증가 — 지도 갱신 트리거
+        pts = [(w['lat'], w['lon']) for w in self.waypoints]
+        if self.include_home and self.home:
+            pts = [self.home] + pts
+        self._ref = pts[0] if pts else None
+        self._route_local = [latlon_to_local(la, lo, *self._ref) for la, lo in pts] if pts else []
+
+    # ── 게이팅 ──────────────────────────────────────────────────
+    def _flight_mode_ok(self, t) -> bool:
+        if self.allowed_flight_modes is None:
+            return True
+        fm = getattr(t, 'flight_mode', None)
+        if fm is None:
+            return True
+        # v4 프로토콜: 0 은 유효한 Manual 이다(미채움 아님). 엄격히 허용 모드만 판정한다.
+        return int(fm) in self.allowed_flight_modes
+
+    # ── 평가 ────────────────────────────────────────────────────
+    def check(self, telemetry, message_id: int, now: Optional[float] = None):
+        """메시지 1건. 0x11(GPS1) 에서만 거리 판정.
+
+        타이머는 monotonic 시계로 잰다(비행 중 NTP 보정으로 벽시계가 뛰어도 지속시간이 틀어지지 않게).
+        경보 기록 시각만 벽시계를 쓴다. 테스트는 now 로 둘 다 대체한다.
+        """
+        self._wall = time.time() if now is None else float(now)
+        return self._check(telemetry, message_id, time.monotonic() if now is None else float(now))
