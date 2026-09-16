@@ -349,3 +349,36 @@ class RouteMonitor:
         self._armed_since: Optional[float] = None
         self._gate_ever_open = False
         self._gate_warned = False
+
+    # ── 외부 연결 ────────────────────────────────────────────────
+    def set_alert_sink(self, sink: Callable[[dict], None]):
+        self.alert_sink = sink
+
+    @property
+    def has_route(self) -> bool:
+        return bool(self.waypoints)
+
+    @property
+    def route_ready(self) -> bool:
+        """판정 가능한 경로가 있는가.
+
+        새 미션을 수신 중이거나 수신 오류(CRC·충돌)면 **이전 경로로 판정하지 않는다**.
+        FC 가 새 경로로 날고 있을 수 있기 때문이다(codex 2차 리뷰 지적 — 이전 경로로 오경보).
+        """
+        return (self.has_route and len(self._route_local) >= 2
+                and self.assembler.state not in (MISSION_RECEIVING, MISSION_ERROR))
+
+    @property
+    def mission_state(self) -> int:
+        """0=미수신 1=수신 중 2=경로 준비됨 3=수신 오류(충돌·CRC). 수신 중/오류가 우선."""
+        if self.assembler.state in (MISSION_RECEIVING, MISSION_ERROR):
+            return self.assembler.state
+        return MISSION_READY if self.has_route else MISSION_NONE
+
+    # ── 미션 입력 ────────────────────────────────────────────────
+    def on_mission_frame(self, message_id: int, payload: bytes, now: Optional[float] = None):
+        """receiver 의 raw 핸들러 (0x18)."""
+        now = time.monotonic() if now is None else float(now)
+        done = self.assembler.add(payload, now)
+        if done:
+            self.set_mission(done['waypoints'], mission_id=done['mission_id'], source='fc')
