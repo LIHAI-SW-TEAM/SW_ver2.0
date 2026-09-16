@@ -382,3 +382,53 @@ class RouteMonitor:
         done = self.assembler.add(payload, now)
         if done:
             self.set_mission(done['waypoints'], mission_id=done['mission_id'], source='fc')
+
+    def load_mission_file(self, path: str) -> bool:
+        """mission.json 폴백. FC 가 0x18 을 보내기 전까지(또는 못 보내면) 사용."""
+        if not path or not os.path.exists(path):
+            return False
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                m = json.load(f)
+            wps = [{'lat': float(w['lat']), 'lon': float(w['lon']),
+                    'alt': float(w.get('alt', 0.0))} for w in m['waypoints']]
+            home = m.get('home')
+            if home:
+                self._fixed_home = (float(home['lat']), float(home['lon']))
+                self.home = self._fixed_home
+            return self.set_mission(wps, mission_id=m.get('mission_id'), source='file')
+        except Exception as e:
+            self.logger.error(f"미션 파일 로드 실패({path}): {e}")
+            return False
+
+    def set_mission(self, waypoints: List[dict], mission_id=None, source='fc') -> bool:
+        if not waypoints:
+            return False
+        if not self.include_home and len(waypoints) < 2:
+            # 구간이 없으면 "점까지 거리"가 되어 정상 직선 접근을 이탈로 본다
+            self.logger.error("include_home=false 인데 웨이포인트가 1개 — 구간이 없어 경로로 쓸 수 없음")
+            return False
+        if (source == self.mission_source and mission_id == self.mission_id
+                and waypoints == self.waypoints):
+            return False                        # 반복 송신된 같은 미션
+        if self._armed:
+            # 비행 중 경로 교체는 판정 기준이 흔들린다 -> 착륙(디스암) 후 적용
+            self._pending = {'waypoints': waypoints, 'mission_id': mission_id, 'source': source}
+            self.logger.warning(f"비행 중 새 미션 수신(id={mission_id}, {len(waypoints)}점) — 디스암 후 적용")
+            return False
+
+        self.waypoints = list(waypoints)
+        self.mission_id = mission_id
+        self.mission_source = source
+        self._pending = None
+        self._rebuild_route()
+        self._reset_timers()
+        self._seg_k = None
+        self._jump_cand = None
+        self.xtrack_m, self.segment, self.max_xtrack_m = 0.0, -1, 0.0
+        self.logger.info(
+            f"경로 설정 [{source}] mission_id={mission_id} · 웨이포인트 {len(waypoints)}개 · "
+            f"이탈 기준 {self.threshold_m:.0f} m / {self.trigger_s:.1f}s")
+        if source == 'fc':
+            self._save_mission()
+        return True
