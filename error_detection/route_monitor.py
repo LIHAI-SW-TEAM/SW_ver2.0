@@ -567,3 +567,8 @@ class RouteMonitor:
             # clear_m ~ threshold_m 사이: 현재 상태 유지, 타이머만 끊는다
             self._over_since = None
             self._under_since = None
+
+    # 앞으로 내다볼 구간 수. 웨이포인트 근처에서 짧은 구간(코너 꺾임, 근접 WP)이 이어지면
+    # 바로 다음 구간만 봐서는 넘어가지 못한다(HILS 복원 경로에서 실측 — 구간 고착 → 오탐).
+    LOOKAHEAD = 3
+    MAX_SKIP_M = 10.0
