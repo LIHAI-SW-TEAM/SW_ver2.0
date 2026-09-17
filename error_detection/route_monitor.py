@@ -481,3 +481,89 @@ class RouteMonitor:
         """
         self._wall = time.time() if now is None else float(now)
         return self._check(telemetry, message_id, time.monotonic() if now is None else float(now))
+
+    def _check(self, telemetry, message_id: int, now: float):
+        if not self.enabled:
+            return
+        self.assembler.poll(now)
+
+        armed = int(getattr(telemetry, 'mot_1', 0)) >= self.min_motor_pwm
+        if armed != self._armed:
+            self._armed = armed
+            self._armed_since = now if armed else None
+            if armed:
+                self.max_xtrack_m = 0.0             # 비행마다 새로 잰다
+            else:
+                self._on_disarm()
+        if armed:
+            self.seen_flight_modes.add(int(getattr(telemetry, 'flight_mode', 0) or 0))
+        if message_id != 0x11:
+            # 다른 메시지는 오는데 0x11 만 끊긴 경우 — 판정하지 못하는 상태를 '판정 중'으로 두지 않는다
+            if (self.gate_open and self._last_gps_t is not None
+                    and now - self._last_gps_t > self.gps_stale_s):
+                self._close_gate(now, reason='GPS(0x11) 수신 중단')
+            return
+
+        lat = float(getattr(telemetry, 'latitude', 0.0))
+        lon = float(getattr(telemetry, 'longitude', 0.0))
+        nsv = int(getattr(telemetry, 'gps_num_sv', 0))
+        gps_ok = nsv >= self.min_num_sv and not (lat == 0.0 and lon == 0.0)
+
+        # 홈 = 아밍 후 첫 유효 GPS (미션 파일에 home 이 있으면 그것을 쓴다)
+        if armed and gps_ok and self.home is None:
+            self.home = (lat, lon)
+            self._rebuild_route()
+            self._seg_k = None
+            self.logger.info(f"경로 홈 설정: {lat:.7f}, {lon:.7f}")
+
+        stale = self._last_gps_t is not None and now - self._last_gps_t > self.gps_stale_s
+        self._last_gps_t = now
+
+        gate = (self.route_ready and armed and gps_ok and self._flight_mode_ok(telemetry))
+        self._diagnose_gate(now)
+        if not gate:
+            self._close_gate(now, reason='게이트 닫힘')
+            return
+        if stale:
+            self._reset_timers()         # GPS 가 끊겼다 이어지면 지속시간을 새로 잰다
+            self._gate_since = None
+        if self._gate_since is None:
+            self._gate_since = now
+        if now - self._gate_since < self.settle_s:
+            # 안정화 유예 — 거리 계산·타이머 모두 보류. 대시보드에 "판정 중 · 편차 0 m"로
+            # 보이지 않도록 route_gate 도 아직 0 이다 (codex 대시보드 검토 지적)
+            self.gate_open = False
+            return
+        self.gate_open = True            # route_gate=1 = 실제로 거리를 계산하고 있음
+        self._gate_ever_open = True      # 진단: 유예를 넘겨 실제 판정이 시작된 적이 있다
+
+        p = latlon_to_local(lat, lon, *self._ref)
+        if self.mode == 'progress':
+            d, seg = self._progress_distance(p, now)
+        else:
+            d, seg = distance_to_polyline(p, self._route_local)
+        self.xtrack_m, self.segment = d, seg
+        self.max_xtrack_m = max(self.max_xtrack_m, d)
+        # 다음 웨이포인트 = 현재 구간의 끝점. 번호는 홈 제외 1 부터.
+        if 0 <= seg < len(self._route_local) - 1:
+            nx = self._route_local[seg + 1]
+            self.next_wp_m = math.hypot(p[0] - nx[0], p[1] - nx[1])
+            self.next_wp_no = seg + 1 if (self.include_home and self.home) else seg + 2
+
+        if d > self.threshold_m:
+            self._under_since = None
+            if self._over_since is None:
+                self._over_since = now
+            if not self.active and now - self._over_since >= self.trigger_s:
+                self._raise(d, seg, now)
+        elif d < self.clear_m:
+            self._over_since = None
+            if self.active:
+                if self._under_since is None:
+                    self._under_since = now
+                if now - self._under_since >= self.clear_s:
+                    self._clear(now)
+        else:
+            # clear_m ~ threshold_m 사이: 현재 상태 유지, 타이머만 끊는다
+            self._over_since = None
+            self._under_since = None
