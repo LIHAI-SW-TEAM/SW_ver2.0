@@ -572,3 +572,53 @@ class RouteMonitor:
     # 바로 다음 구간만 봐서는 넘어가지 못한다(HILS 복원 경로에서 실측 — 구간 고착 → 오탐).
     LOOKAHEAD = 3
     MAX_SKIP_M = 10.0
+
+    def _progress_distance(self, p, now: float) -> Tuple[float, int]:
+        """현재 구간 k 기준 거리. k 는 앞으로만 진행한다(지난 구간으로 돌아가지 않는다).
+
+        진행 규칙
+          ① 현재 구간의 끝을 지났으면(t ≥ 1) 다음 구간으로 — 즉시, 연쇄 가능(짧은 구간 연속 대비)
+          ② 앞쪽 LOOKAHEAD 구간 중 하나에 capture_m 이내로 붙어 있고 현재 구간보다 가까운 상태가
+             jump_confirm_s 동안 유지되면 그 구간으로 건너뛴다 — 호출당 1회.
+             (코너를 질러 가서 ① 이 성립하지 않는 경우와, 웨이포인트 사이의 짧은 꺾임 구간 대비)
+        판정 거리는 현재 구간과 다음 구간 중 가까운 쪽(코너 오버슈트를 이탈로 보지 않기 위해).
+        """
+        pts = self._route_local
+        nseg = len(pts) - 1
+        if nseg < 1:
+            return distance_to_polyline(p, pts)
+        seg = lambda i: segment_info(p, pts[i], pts[i + 1])
+        if self._seg_k is None:
+            # 게이트가 처음 열린 시점. 정상이라면 첫 구간 위(홈→WP1)에 있다 → 첫 구간에서 시작.
+            # 첫 구간에서 멀 때만(비행 중 Jetson 재시작 등) 전체 최근접 구간으로 추정한다.
+            # (처음부터 전체 최근접을 쓰면 교차·평행 경로에서 미래 구간을 고를 수 있다 — codex 3차)
+            self._seg_k = 0 if seg(0)[0] <= self.clear_m else distance_to_polyline(p, pts)[1]
+        k = self._seg_k
+        while k + 1 < nseg and seg(k)[1] >= 1.0:            # ①
+            k += 1
+        if k + 1 < nseg:                                      # ②
+            dk = seg(k)[0]
+            # 사이에 낀 구간 길이 합이 MAX_SKIP_M 이하인 앞 구간만 후보 — 고리·교차 경로에서
+            # 멀리 떨어진 미래 구간으로 건너뛰지 않게 (합성 비행 028: 홈 근처로 돌아오는 마지막 구간으로
+            # 이륙 전 건너뛰어 정상 비행에 22 m 오경보)
+            cands, skipped = [], 0.0
+            for i in range(k + 1, min(nseg, k + 1 + self.LOOKAHEAD)):
+                if i > k + 1:
+                    a, b = pts[i - 1], pts[i]
+                    skipped += math.hypot(b[0] - a[0], b[1] - a[1])
+                if skipped > self.MAX_SKIP_M:
+                    break
+                cands.append((seg(i)[0], i))
+            dj, j = min(cands)
+            if dj < dk and dj <= self.capture_m:
+                if self._jump_cand is None or self._jump_cand[0] != j:
+                    self._jump_cand = (j, now)
+                elif now - self._jump_cand[1] >= self.jump_confirm_s:
+                    k, self._jump_cand = j, None
+            else:
+                self._jump_cand = None
+        self._seg_k = k
+        d = seg(k)[0]
+        if k + 1 < nseg:
+            d = min(d, seg(k + 1)[0])
+        return d, k
