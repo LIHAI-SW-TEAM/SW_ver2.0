@@ -622,3 +622,58 @@ class RouteMonitor:
         if k + 1 < nseg:
             d = min(d, seg(k + 1)[0])
         return d, k
+
+    def _diagnose_gate(self, now: float):
+        """경로가 있고 아밍된 지 60초가 지나도 게이트가 한 번도 안 열리면 원인을 1회 경고한다.
+
+        가장 흔한 원인은 flight_mode 의미 불일치다. 코드는 2=미션(HILS 규약)을 기다리는데
+        FC 가 0=Manual/1=Auto(프로토콜 엑셀 규약)를 보내거나, 0x16 의 다른 바이트(Fail-safe)를
+        flight_mode 로 읽고 있으면 게이트가 영구히 닫힌다.
+        """
+        if (self._gate_warned or self._gate_ever_open or not self.has_route
+                or self._armed_since is None or now - self._armed_since < 60.0):
+            return
+        self._gate_warned = True
+        self.logger.warning(
+            f"경로 이탈 판정이 아밍 후 60초 동안 한 번도 시작되지 않았습니다. "
+            f"아밍 중 관측된 flight_mode={sorted(self.seen_flight_modes)}, "
+            f"판정 허용 모드={list(self.allowed_flight_modes or [])}. "
+            f"FC 의 flight_mode 의미가 다르면 config.json route_monitor.flight_modes 를 맞추거나 "
+            f"[] (아밍만으로 판정)로 두십시오. GPS 위성 수 ≥{self.min_num_sv} 도 확인.")
+
+    def _close_gate(self, now: float, reason: str):
+        self.gate_open = False
+        self._reset_timers()
+        self._gate_since = None
+        self._jump_cand = None
+        self.xtrack_m, self.segment = 0.0, -1
+        if self.active:
+            self._clear(now, reason=reason)
+
+    def _reset_timers(self):
+        self._over_since = None
+        self._under_since = None
+
+    def _on_disarm(self):
+        """착륙 후: 다음 비행을 위해 홈을 비우고 대기 미션을 적용."""
+        self._close_gate(None, reason='디스암')     # 이전 편차·게이트 표시를 바로 내린다
+        self._seg_k = None
+        self._gate_ever_open = False
+        self._gate_warned = False
+        self.home = self._fixed_home
+        if self._pending:
+            p = self._pending
+            self.set_mission(p['waypoints'], p['mission_id'], p['source'])
+        else:
+            self._rebuild_route()
+
+    # ── 경보 ────────────────────────────────────────────────────
+    def _raise(self, d: float, seg: int, now: float):
+        self.active = True
+        self.alert_count += 1
+        self.logger.warning(
+            f"[ALERT] 경로 이탈: 최단거리 {d:.1f} m > {self.threshold_m:.0f} m "
+            f"({self.trigger_s:.1f}s 지속, 가까운 구간 #{seg})")
+        self._emit(1, d, now)
+        if self.error_sender:      # 송신 여부는 ErrorSender 가 결정 (auto_send.route)
+            self.error_sender.set_error(ErrorType.POSITION_CONTROL_ERROR, True, source='route', now=now)
