@@ -677,3 +677,48 @@ class RouteMonitor:
         self._emit(1, d, now)
         if self.error_sender:      # 송신 여부는 ErrorSender 가 결정 (auto_send.route)
             self.error_sender.set_error(ErrorType.POSITION_CONTROL_ERROR, True, source='route', now=now)
+
+    def _clear(self, now: float, reason: str = ''):
+        self.active = False
+        self.logger.info(f"[ALERT-CLEARED] 경로 이탈 해제{(' — ' + reason) if reason else ''}")
+        self._emit(0, self.xtrack_m, now)
+        if self.error_sender:
+            self.error_sender.set_error(ErrorType.POSITION_CONTROL_ERROR, False, source='route', now=now)
+
+    def _emit(self, active: int, value: float, now: float):
+        if self.alert_sink is None:
+            return
+        try:
+            self.alert_sink({'alert_type': 'route_deviation', 'severity': 'WARNING',
+                             'active': int(active), 'value': float(value),
+                             'time_ns': int(self._wall * 1e9)})
+        except Exception as e:
+            self.logger.error(f"경로 이탈 경보 전송 실패: {e}")
+
+    # ── 조회 ────────────────────────────────────────────────────
+    def get_error_fields(self) -> Dict[str, int]:
+        """대시보드 /^error_/ 패널용 플래그 (int — bool 은 batch_writer 가 기록하지 않는다)."""
+        return {'error_route_deviation': int(self.active)}
+
+    def get_status_fields(self) -> Dict[str, float]:
+        """경로 추종 상태 (fc_telemetry 에 함께 기록). error_ 접두어를 쓰지 않는다."""
+        return {
+            'route_xtrack_m': float(round(self.xtrack_m, 2)) if self.gate_open else 0.0,
+            'route_gate': int(self.gate_open),
+            'route_wp_count': int(len(self.waypoints)),
+            'route_segment': int(self.segment),
+            'route_next_wp_m': float(round(self.next_wp_m, 1)) if self.gate_open else 0.0,
+            'route_next_wp_no': int(self.next_wp_no) if self.gate_open else 0,
+            'route_mission_state': int(self.mission_state),
+        }
+
+    def get_stats(self) -> dict:
+        return {
+            'enabled': self.enabled, 'waypoints': len(self.waypoints),
+            'mission_id': self.mission_id, 'source': self.mission_source,
+            'active': self.active, 'xtrack_m': self.xtrack_m, 'max_xtrack_m': self.max_xtrack_m,
+            'alerts': self.alert_count, 'frames': self.assembler.frames,
+            'rejected_frames': self.assembler.rejected, 'missing': self.assembler.missing(),
+            'mission_errors': self.assembler.errors,
+            'seen_flight_modes': sorted(self.seen_flight_modes),
+        }
