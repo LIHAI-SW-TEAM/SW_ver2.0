@@ -80,3 +80,80 @@ def _base(meas, rng="range(start: v.timeRangeStart, stop: v.timeRangeStop)"):
             f'  |> {rng}\n'
             f'  |> filter(fn: (r) => r["_measurement"] == "{meas}")\n'
             f'  |> filter(fn: (r) => r["drone_id"] == "{DRONE}")\n')
+
+
+def q_last(field):
+    """stat 용 최신값 (기존 stat 패널과 같은 -10s 창)."""
+    return (_base("fc_telemetry", "range(start: -10s)")
+            + f'  |> filter(fn: (r) => r["_field"] == "{field}")\n'
+            + '  |> last()')
+
+
+def q_xtrack_now():
+    """판정 중(route_gate=1)일 때의 최신 편차. 판정 안 하면 결과 없음 → noValue 표시."""
+    return (_base("fc_telemetry", "range(start: -10s)")
+            + '  |> filter(fn: (r) => r["_field"] == "route_xtrack_m" or r["_field"] == "route_gate")\n'
+            + '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+            + '  |> filter(fn: (r) => exists r.route_gate and exists r.route_xtrack_m and r.route_gate == 1.0)\n'
+            + '  |> group()\n'
+            + '  |> sort(columns: ["_time"])\n'
+            + '  |> last(column: "route_xtrack_m")\n'
+            + '  |> map(fn: (r) => ({_time: r._time, _value: r.route_xtrack_m}))')
+
+
+def q_xtrack_series():
+    """편차 시계열 — 판정 중인 구간만. 같은 시각 두 필드를 pivot 으로 맞춘다."""
+    return (_base("fc_telemetry")
+            + '  |> filter(fn: (r) => r["_field"] == "route_xtrack_m" or r["_field"] == "route_gate")\n'
+            + '  |> aggregateWindow(every: 500ms, fn: max, createEmpty: false)\n'
+            + '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+            + '  |> filter(fn: (r) => exists r.route_gate and exists r.route_xtrack_m and r.route_gate == 1.0)\n'
+            + '  |> group()\n'
+            + '  |> sort(columns: ["_time"])\n'
+            + '  |> map(fn: (r) => ({_time: r._time, _value: r.route_xtrack_m}))')
+
+
+def q_track():
+    """실제 궤적 — 기존 지도 패널과 같은 방식(1 s 간격)."""
+    return (_base("fc_telemetry")
+            + '  |> filter(fn: (r) => r["_field"] == "latitude" or r["_field"] == "longitude")\n'
+            + '  |> aggregateWindow(every: 1s, fn: last, createEmpty: false)\n'
+            + '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+            + '  |> filter(fn: (r) => exists r.latitude and exists r.longitude)\n'
+            + '  |> filter(fn: (r) => r.latitude != 0.0 and r.longitude != 0.0)\n'
+            + '  |> group()\n'
+            + '  |> sort(columns: ["_time"])\n'
+            + '  |> map(fn: (r) => ({_time: r._time, latitude: r.latitude, longitude: r.longitude}))')
+
+
+def q_plan():
+    """계획 경로 — **가장 최근 기록 묶음**만 쓴다(대시보드 시간 범위와 무관, 최근 1분).
+
+    Jetson 은 경로가 바뀌면 즉시, 이후 10 s 마다 경로 전체를 한 묶음으로 다시 쓴다.
+    한 묶음의 점들은 time 이 base, base+1ns, base+2ns … 이므로
+      ① 최근 1분 중 가장 늦은 time(t_last) 을 구하고
+      ② t_last − 1 ms 이후의 점만 남기면 마지막 묶음만 남는다(이전 미션·홈 설정 전 기록 제외).
+    시간 정렬 = 경로 순서. 이름: 홈 = H, 웨이포인트 = WP{wp_no} (항상 WP1 부터 — 홈 유무와 무관).
+    """
+    return ('import "date"\n'
+            + 'plan = ' + _base("fc_route_plan", "range(start: -1m)")
+            + '  |> filter(fn: (r) => r["_field"] == "lat" or r["_field"] == "lon" or r["_field"] == "wp_no")\n'
+            + '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+            + '  |> group()\n'
+            + 't_last = (plan |> max(column: "_time") |> findRecord(fn: (key) => true, idx: 0))._time\n'
+            + 'plan\n'
+            + '  |> filter(fn: (r) => r._time >= date.sub(d: 1ms, from: t_last))\n'
+            + '  |> sort(columns: ["_time"])\n'
+            + '  |> map(fn: (r) => ({_time: r._time, latitude: r.lat, longitude: r.lon,\n'
+            + '                      name: if r.kind == "home" then "H" else "WP" + string(v: int(v: r.wp_no))}))')
+
+
+def q_hist():
+    """경보 상태 이력 — fc_telemetry 의 error_route_deviation(10 Hz 연속 기록)을 쓴다.
+
+    fc_alerts 는 발생·해제 순간에만 기록되므로, 조회 시작 전에 시작돼 이어지는 경보는
+    시간 범위 안에 레코드가 없어 빈칸이 된다(codex 검토 지적). 연속 필드는 그런 문제가 없다.
+    """
+    return (_base("fc_telemetry")
+            + '  |> filter(fn: (r) => r["_field"] == "error_route_deviation")\n'
+            + '  |> aggregateWindow(every: 1s, fn: max, createEmpty: false)')
