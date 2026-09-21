@@ -157,3 +157,37 @@ def q_hist():
     return (_base("fc_telemetry")
             + '  |> filter(fn: (r) => r["_field"] == "error_route_deviation")\n'
             + '  |> aggregateWindow(every: 1s, fn: max, createEmpty: false)')
+
+
+# ── 패널 ─────────────────────────────────────────────────────────
+def _stat(pid, title, desc, x, y, query, mappings, steps, unit="none", no_value=None,
+          decimals=None):
+    defaults = {
+        "color": {"mode": "thresholds"},
+        "mappings": mappings,
+        "thresholds": {"mode": "absolute", "steps": steps},
+        "unit": unit,
+    }
+    if no_value is not None:
+        defaults["noValue"] = no_value
+    if decimals is not None:
+        defaults["decimals"] = decimals
+    return {
+        "id": pid, "type": "stat", "title": title, "description": desc,
+        "datasource": DS, "pluginVersion": PLUGIN_VER,
+        "gridPos": {"h": 5, "w": 3, "x": x, "y": y},
+        "targets": [{"refId": "A", "datasource": DS, "query": query}],
+        "fieldConfig": {"defaults": defaults, "overrides": []},
+        "options": {
+            "colorMode": "background", "graphMode": "none", "justifyMode": "center",
+            "orientation": "auto", "textMode": "value", "wideLayout": True,
+            "showPercentChange": False,
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+        },
+    }
+
+
+def _vm(pairs):
+    """{값: (텍스트, 색)} → value mapping 1개."""
+    return [{"type": "value", "options": {
+        str(k): {"text": t, "color": c, "index": i} for i, (k, (t, c)) in enumerate(pairs.items())}}]
