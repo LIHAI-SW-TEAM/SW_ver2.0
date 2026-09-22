@@ -191,3 +191,188 @@ def _vm(pairs):
     """{값: (텍스트, 색)} → value mapping 1개."""
     return [{"type": "value", "options": {
         str(k): {"text": t, "color": c, "index": i} for i, (k, (t, c)) in enumerate(pairs.items())}}]
+
+
+def build_panels(start_id, y0):
+    ids = iter(range(start_id, start_id + 100))
+    P = []
+    P.append({"id": next(ids), "type": "row", "collapsed": False,
+              "title": f"{ROW_PREFIX} (이탈 {THRESHOLD_M:g} m · {TRIGGER_S:g} s)",
+              "panels": [], "gridPos": {"h": 1, "w": 24, "x": 0, "y": y0}})
+    y = y0 + 1
+
+    P.append(_stat(next(ids), T_DEV,
+                   f"경로(홈→WP1→…→WPn)에서 {THRESHOLD_M:g} m 초과가 {TRIGGER_S:g} s 지속되면 1, "
+                   f"{CLEAR_M:g} m 미만이 {CLEAR_S:g} s 지속되면 0. field=error_route_deviation. "
+                   "FC 회신은 기본 차단(route_monitor.send_to_fc=false).",
+                   0, y, q_last("error_route_deviation"),
+                   _vm({0: ("✅ 경로 정상", "green"), 1: ("🚨 경로 이탈", "red")}),
+                   [{"color": "green", "value": None}, {"color": "red", "value": 1}]))
+    P.append(_stat(next(ids), T_XT,
+                   "판정 중(route_gate=1)일 때 현재 위치 ~ 경로 최단거리. 판정하지 않을 때는 '판정 안 함'.",
+                   3, y, q_xtrack_now(), [],
+                   [{"color": "green", "value": None}, {"color": "yellow", "value": CLEAR_M},
+                    {"color": "red", "value": THRESHOLD_M}],
+                   unit=UNIT_METER, no_value="판정 안 함", decimals=1))
+    P[-1]["fieldConfig"]["defaults"]["displayName"] = "경로 편차"
+    P.append(_stat(next(ids), T_GATE,
+                   "1 = 판정 중. 0 = 판정 안 함(경로 없음 · 디스암 · 위성<6 · 비행모드가 Auto(1)가 아님 · "
+                   "미션 진입 직후 2 s · GPS 수신 중단). field=route_gate",
+                   6, y, q_last("route_gate"),
+                   _vm({0: ("대기", "text"), 1: ("판정 중", "blue")}),
+                   [{"color": "text", "value": None}, {"color": "blue", "value": 1}]))
+    P.append(_stat(next(ids), T_MISSION,
+                   "0 미수신 · 1 수신 중(누락 대기) · 2 경로 준비됨 · 3 수신 오류(CRC·충돌 — 이전 경로로도 판정 안 함). "
+                   "field=route_mission_state",
+                   9, y, q_last("route_mission_state"),
+                   _vm({0: ("미수신", "text"), 1: ("수신 중", "yellow"),
+                        2: ("준비됨", "green"), 3: ("수신 오류", "red")}),
+                   [{"color": "text", "value": None}, {"color": "yellow", "value": 1},
+                    {"color": "green", "value": 2}, {"color": "red", "value": 3}]))
+    P.append(_stat(next(ids), T_WPN,
+                   "FC 0x18 또는 mission.json 으로 받은 웨이포인트 수(홈 제외). field=route_wp_count",
+                   12, y, q_last("route_wp_count"),
+                   _vm({0: ("없음", "text")}),
+                   [{"color": "text", "value": None}, {"color": "green", "value": 1}], decimals=0))
+    P.append(_stat(next(ids), T_SEG,
+                   "progress 모드의 현재 구간 번호. 0 = 홈→WP1, 1 = WP1→WP2 … -1 = 판정 안 함. field=route_segment",
+                   15, y, q_last("route_segment"),
+                   _vm({-1: ("-", "text")}),
+                   [{"color": "text", "value": None}, {"color": "blue", "value": 0}], decimals=0))
+    P.append(_stat(next(ids), T_NWP,
+                   "지금 향하는 웨이포인트 번호(홈 제외 1 부터). 0 = 판정 안 함. field=route_next_wp_no",
+                   18, y, q_last("route_next_wp_no"), _vm({0: ("-", "text")}),
+                   [{"color": "text", "value": None}, {"color": "blue", "value": 1}], decimals=0))
+    P[-1]["fieldConfig"]["defaults"]["mappings"][0]["options"]["0"]["text"] = "-"
+    P.append(_stat(next(ids), T_NWD,
+                   "현재 위치 → 다음 웨이포인트 수평거리. 웨이포인트에 가까워지면 줄어든다. field=route_next_wp_m",
+                   21, y, q_last("route_next_wp_m"), [],
+                   [{"color": "blue", "value": None}], unit=UNIT_METER, decimals=1))
+    y += 5
+
+    # 편차 시계열
+    P.append({
+        "id": next(ids), "type": "timeseries",
+        "title": f"{XTS_PREFIX} — {CLEAR_M:g} m 해제 · {THRESHOLD_M:g} m 경보",
+        "description": ("판정 중인 구간만 그린다(route_gate=1). 노랑 = 해제 기준 "
+                        f"{CLEAR_M:g} m, 빨강 = 경보 기준 {THRESHOLD_M:g} m ({TRIGGER_S:g} s 지속 시 경보)."),
+        "datasource": DS, "pluginVersion": PLUGIN_VER,
+        "gridPos": {"h": 10, "w": 12, "x": 0, "y": y},
+        "targets": [{"refId": "A", "datasource": DS, "query": q_xtrack_series()}],
+        "fieldConfig": {
+            "defaults": {
+                "color": {"mode": "fixed", "fixedColor": "text"},
+                "custom": {
+                    "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0,
+                    "showPoints": "never", "spanNulls": 2000, "lineInterpolation": "linear",
+                    "axisSoftMin": 0, "axisSoftMax": THRESHOLD_M * 1.5,
+                    "thresholdsStyle": {"mode": "line+area"},
+                    "hideFrom": {"legend": False, "tooltip": False, "viz": False},
+                },
+                "thresholds": {"mode": "absolute", "steps": [
+                    {"color": "transparent", "value": None},
+                    {"color": "#FADE2A33", "value": CLEAR_M},
+                    {"color": "#F2495C55", "value": THRESHOLD_M}]},
+                "unit": UNIT_METER, "decimals": 1, "min": 0,
+                "displayName": "경로 편차",
+            },
+            "overrides": [],
+        },
+        "options": {
+            "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "list",
+                       "placement": "bottom", "showLegend": True},
+            "tooltip": {"mode": "single", "sort": "none"},
+        },
+    })
+
+    # 지도
+    P.append({
+        "id": next(ids), "type": "geomap", "title": T_MAP,
+        "description": ("파랑 선·점 = 계획 경로(H = 홈, WP0~ = 웨이포인트, fc_route_plan). "
+                        "주황 = 실제 궤적(fc_telemetry 위경도, 1 s 간격). 계획 경로는 Jetson 이 10 s 마다 재기록한다."),
+        "datasource": DS, "pluginVersion": PLUGIN_VER,
+        "gridPos": {"h": 10, "w": 12, "x": 12, "y": y},
+        "targets": [
+            {"refId": "A", "datasource": DS, "query": q_track()},
+            {"refId": "B", "datasource": DS, "query": q_plan()},
+        ],
+        "fieldConfig": {
+            "defaults": {
+                "color": {"mode": "thresholds"},
+                "custom": {"hideFrom": {"legend": False, "tooltip": False, "viz": False}},
+                "mappings": [],
+                "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": None}]},
+            },
+            "overrides": [],
+        },
+        "options": {
+            # 기본(CARTO) 지도는 API 키 없이 "API KEY REQUIRED" 워터마크가 뜬다 → OpenStreetMap
+            "basemap": {"config": {}, "name": "OpenStreetMap", "type": "osm-standard"},
+            "controls": {"mouseWheelZoom": True, "showAttribution": True, "showDebug": False,
+                         "showMeasure": True, "showScale": True, "showZoom": True},
+            "layers": [
+                {
+                    "type": "route", "name": "계획 경로 (선)",
+                    "filterData": {"id": "byRefId", "options": "B"},
+                    "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+                    "config": {"arrow": 1, "style": {
+                        "color": {"fixed": "blue"}, "lineWidth": 3, "opacity": 0.9,
+                        "size": {"fixed": 3, "min": 2, "max": 15}}},
+                    "opacity": 0.9, "tooltip": False,
+                },
+                {
+                    "type": "markers", "name": "웨이포인트",
+                    "filterData": {"id": "byRefId", "options": "B"},
+                    "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+                    "config": {"showLegend": False, "style": {
+                        "color": {"fixed": "blue"}, "opacity": 0.9,
+                        "size": {"fixed": 8, "min": 2, "max": 15},
+                        "symbol": {"fixed": "img/icons/marker/circle.svg", "mode": "fixed"},
+                        "text": {"field": "name", "fixed": "", "mode": "field"},
+                        "textConfig": {"fontSize": 12, "offsetX": 0, "offsetY": -14,
+                                       "textAlign": "center", "textBaseline": "middle"}}},
+                    "opacity": 1, "tooltip": True,
+                },
+                {
+                    "type": "route", "name": "실제 궤적",
+                    "filterData": {"id": "byRefId", "options": "A"},
+                    "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+                    "config": {"arrow": 0, "style": {
+                        "color": {"fixed": "orange"}, "lineWidth": 2, "opacity": 0.9,
+                        "size": {"fixed": 2, "min": 2, "max": 15}}},
+                    "opacity": 0.9, "tooltip": True,
+                },
+            ],
+            "tooltip": {"mode": "details"},
+            "view": {"allLayers": True, "id": "fit", "lat": 0, "lon": 0, "zoom": 17},
+        },
+    })
+    y += 10
+
+    # 경보 이력
+    P.append({
+        "id": next(ids), "type": "state-timeline", "title": T_HIST,
+        "description": ("경로 이탈 경보 상태 이력 (fc_telemetry.error_route_deviation, 1 s 최대값). "
+                        "발생·해제 이벤트 원본은 fc_alerts(alert_type=route_deviation)에 있다."),
+        "datasource": DS, "pluginVersion": PLUGIN_VER,
+        "gridPos": {"h": 5, "w": 24, "x": 0, "y": y},
+        "targets": [{"refId": "A", "datasource": DS, "query": q_hist()}],
+        "fieldConfig": {
+            "defaults": {
+                "color": {"mode": "thresholds"},
+                "custom": {"fillOpacity": 80, "lineWidth": 0, "insertNulls": False, "spanNulls": False,
+                           "hideFrom": {"legend": False, "tooltip": False, "viz": False}},
+                "mappings": _vm({0: ("정상", "green"), 1: ("경로 이탈", "red")}),
+                "displayName": "경로 이탈",
+                "thresholds": {"mode": "absolute", "steps": [
+                    {"color": "green", "value": None}, {"color": "red", "value": 1}]},
+            },
+            "overrides": [],
+        },
+        "options": {
+            "alignValue": "left", "mergeValues": True, "rowHeight": 0.9, "showValue": "never",
+            "legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
+            "tooltip": {"mode": "single", "sort": "none"},
+        },
+    })
+    return P
