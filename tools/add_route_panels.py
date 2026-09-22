@@ -376,3 +376,42 @@ def build_panels(start_id, y0):
         },
     })
     return P
+
+
+# ── 주입 ─────────────────────────────────────────────────────────
+def collect_ids(panels):
+    out = []
+    for p in panels:
+        if isinstance(p.get('id'), int):
+            out.append(p['id'])
+        out += collect_ids(p.get('panels') or [])
+    return out
+
+
+def bottom_y(panels):
+    b = 0
+    for p in panels:
+        g = p.get('gridPos') or {}
+        b = max(b, int(g.get('y', 0)) + int(g.get('h', 0)))
+        for c in p.get('panels') or []:
+            g2 = c.get('gridPos') or {}
+            b = max(b, int(g2.get('y', 0)) + int(g2.get('h', 0)))
+    return b
+
+
+def inject(dash):
+    d = copy.deepcopy(dash)
+    panels = d.get('panels', [])
+    removed = [p for p in panels if is_route_panel(p)]
+    panels = [p for p in panels if not is_route_panel(p)]
+    imu_fixed = fix_imu_threshold(panels)
+    start_id = max(collect_ids(panels) + [0]) + 1
+    y0 = bottom_y(panels)
+    new = build_panels(start_id, y0)
+    d['panels'] = panels + new
+    # graphTooltip 은 원본 값을 유지한다(명시적 0 도 보존)
+    tags = d.get('tags') or []
+    if 'route-monitor' not in tags:
+        d['tags'] = tags + ['route-monitor']
+    return d, {'removed': len(removed), 'added': len(new), 'start_id': start_id, 'y0': y0,
+               'imu_fixed': imu_fixed}
