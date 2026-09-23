@@ -415,3 +415,91 @@ def inject(dash):
         d['tags'] = tags + ['route-monitor']
     return d, {'removed': len(removed), 'added': len(new), 'start_id': start_id, 'y0': y0,
                'imu_fixed': imu_fixed}
+
+
+# ── 기존 대시보드의 알려진 오류 보정 ─────────────────────────────
+ACC_G = 9.80665
+IMU_LIMIT_MS2 = round(3.0 * ACC_G, 2)        # 29.42 — config/error_config.py IMU_ERROR 와 동일
+
+
+def fix_imu_threshold(panels):
+    """IMU |acc| 를 3.0(g 가정)과 비교하는 패널을 m/s² 기준(29.42)으로 고친다.
+
+    실기·HILS 가속도는 m/s² 다(정지 |acc| = 9.82). 3.0 과 비교하면 정지 상태에서도 항상
+    이상으로 표시된다. 판정 코드(error_config.py)는 이미 29.42 m/s² 로 보정되어 있다.
+    """
+    fixed = []
+    pat = "r.acc_z * r.acc_z) > 3.0"
+    for p in panels:
+        changed = False
+        for t in p.get('targets') or []:
+            q = t.get('query') or ''
+            if pat in q:
+                t['query'] = q.replace(pat, f"r.acc_z * r.acc_z) > {IMU_LIMIT_MS2}")
+                changed = True
+        desc = p.get('description') or ''
+        fc = (p.get('fieldConfig') or {}).get('defaults') or {}
+        if 'IMU |acc| (g)' in (p.get('title') or ''):          # 크기 표시 stat
+            p['title'] = p['title'].replace('(g)', '(m/s²)')
+            fc['unit'] = 'accMS2'
+            fc['displayName'] = 'IMU |acc| (m/s²)'
+            fc['thresholds'] = {"mode": "absolute", "steps": [
+                {"color": "green", "value": None},
+                {"color": "orange", "value": round(2.5 * ACC_G, 2)},
+                {"color": "red", "value": IMU_LIMIT_MS2}]}
+            p['description'] = (f"IMU 가속도 크기 sqrt(ax²+ay²+az²) [m/s²]. 정지 시 약 9.8. "
+                                f"{IMU_LIMIT_MS2} m/s²(3 g) 초과 시 빨강.")
+            changed = True
+        elif changed and '3.0g' in desc:
+            p['description'] = desc.replace('> 3.0g', f'> {IMU_LIMIT_MS2} m/s² (3 g)')
+        if changed:
+            fixed.append(p.get('title'))
+    return fixed
+
+
+def load_thresholds(config_path):
+    global THRESHOLD_M, CLEAR_M, TRIGGER_S, CLEAR_S
+    if not config_path or not os.path.exists(config_path):
+        return False
+    with open(config_path, encoding='utf-8') as f:
+        rm = (json.load(f).get('route_monitor') or {})
+    THRESHOLD_M = float(rm.get('threshold_m', THRESHOLD_M))
+    CLEAR_M = min(float(rm.get('clear_m', CLEAR_M)), THRESHOLD_M)
+    TRIGGER_S = float(rm.get('trigger_s', TRIGGER_S))
+    CLEAR_S = float(rm.get('clear_s', CLEAR_S))
+    return True
+
+
+def main():
+    args = [a for a in sys.argv[1:]]
+    cfg = None
+    if '--config' in args:
+        i = args.index('--config')
+        cfg = args[i + 1]
+        del args[i:i + 2]
+    if not args:
+        sys.exit(__doc__)
+    src = args[0]
+    dst = args[1] if len(args) > 1 else os.path.splitext(src)[0] + '_route.json'
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cfg = cfg or os.path.join(root, 'config.json')
+    used = load_thresholds(cfg)
+    print(f"기준값: 이탈 {THRESHOLD_M:g} m/{TRIGGER_S:g} s · 해제 {CLEAR_M:g} m/{CLEAR_S:g} s "
+          f"({'config: ' + cfg if used else '기본값 (config.json 없음)'})")
+    with open(src, encoding='utf-8') as f:
+        dash = json.load(f)
+    out, info = inject(dash)
+    with open(dst, 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+        f.write('\n')
+    ids = collect_ids(out['panels'])
+    print(f"입력 : {src}  (uid={dash.get('uid')}, 패널 {len(dash.get('panels', []))}개)")
+    print(f"출력 : {dst}  (패널 {len(out['panels'])}개 · 추가 {info['added']} · 교체 {info['removed']})")
+    print(f"       신규 id {info['start_id']}~{max(ids)} · y {info['y0']} 부터 · "
+          f"id 중복 {'없음' if len(ids) == len(set(ids)) else '있음!'}")
+    if info['imu_fixed']:
+        print(f"       기존 패널 IMU 임계 3.0(g) → {IMU_LIMIT_MS2} m/s² 보정: {info['imu_fixed']}")
+
+
+if __name__ == '__main__':
+    main()
