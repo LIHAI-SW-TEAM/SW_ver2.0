@@ -208,3 +208,149 @@ def test_frames():
     a.poll(6.0)
     check("미완성 5초 초과 → 누락 index 경고", any('누락 index=[1]' in m for m in h.msgs))
     check("  수신 상태 = 수신 중(1)", a.state == MISSION_RECEIVING)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [3] 판정 로직
+# ══════════════════════════════════════════════════════════════
+def test_logic():
+    print("\n[3] 판정 로직 (지속시간 · 히스테리시스 · 게이팅)")
+    lat0, lon0 = 37.5000000, 127.0000000
+    wps = [{'lat': la, 'lon': lo, 'alt': 0.0} for la, lo in
+           [local_to_latlon(100, 0, lat0, lon0)]]
+    alerts = []
+    m = RouteMonitor(include_home=True)
+    m.set_alert_sink(alerts.append)
+    m.home = (lat0, lon0)
+    m.set_mission(wps, mission_id=1, source='file')
+
+    def at(e_off, t, **kw):
+        la, lo = local_to_latlon(50, e_off, lat0, lon0)
+        m.check(tel(la, lo, **kw), 0x11, now=t)
+
+    t = 0.0
+    for _ in range(30):                    # 경로 위 (편차 0) 3초
+        at(0, t); t += 0.1
+    check("경로 위 비행 — 경보 없음", not m.active and m.xtrack_m < 0.5, f"{m.xtrack_m:.2f} m")
+
+    # 안정화 유예: 게이트가 막 열린 새 모니터는 2초간 판정하지 않는다
+    ms = RouteMonitor()
+    ms.home = (lat0, lon0)
+    ms.set_mission(wps, mission_id=1, source='file')
+    la, lo = local_to_latlon(50, 40, lat0, lon0)
+    for i in range(16):
+        ms.check(tel(la, lo), 0x11, now=i * 0.1)
+    check("  유예 중(1.5 s)에는 route_gate=0 (대시보드에 '판정 중 · 0 m' 로 보이지 않게)",
+          not ms.gate_open and ms.get_status_fields()['route_gate'] == 0)
+    for i in range(16, 29):
+        ms.check(tel(la, lo), 0x11, now=i * 0.1)
+    check("게이트 열린 직후 2.0s 유예 — 이탈 상태여도 경보 안 함", not ms.active and ms.gate_open)
+    for i in range(29, 32):
+        ms.check(tel(la, lo), 0x11, now=i * 0.1)
+    check("  유예 + 지속 1.0s 후 경보", ms.active)
+
+    for _ in range(5):                     # 25 m 이탈 0.5초 → 아직
+        at(25, t); t += 0.1
+    check("이탈 0.5초 — 아직 경보 안 함 (trigger 1.0s)", not m.active)
+    t0 = t
+    while not m.active and t < t0 + 3:
+        at(25, t); t += 0.1
+    check("이탈 1.0s 지속 → 경보", m.active and alerts and alerts[-1]['active'] == 1,
+          f"{m.xtrack_m:.1f} m")
+
+    for _ in range(30):                    # 17 m: 히스테리시스 구간 → 유지
+        at(17, t); t += 0.1
+    check("15~20 m 구간 — 경보 유지 (히스테리시스)", m.active)
+    for _ in range(15):
+        at(5, t); t += 0.1
+    check("복귀 1.5s — 아직 유지 (clear 2.0s)", m.active)
+    for _ in range(10):
+        at(5, t); t += 0.1
+    check("복귀 2.0s 지속 → 해제", not m.active and alerts[-1]['active'] == 0)
+
+    for _ in range(30):                    # 19.5 m 오래 → 경보 없음
+        at(19.5, t); t += 0.1
+    check("19.5 m (기준 미만) — 경보 없음", not m.active)
+
+    for _ in range(30):                    # 착륙 모드(4)에서는 판정 안 함
+        at(40, t, mode=4); t += 0.1
+    check("비행모드 4(착륙) — 판정 안 함", not m.active and not m.gate_open)
+    for _ in range(30):
+        at(40, t, nsv=4); t += 0.1
+    check("GPS 위성 4개 — 판정 안 함", not m.active)
+    for _ in range(30):
+        at(40, t, mot=0); t += 0.1
+    check("디스암 — 판정 안 함", not m.active)
+
+    # 비행 중 새 미션 → 보류, 디스암 후 적용
+    at(0, t, mot=1500); t += 0.1
+    changed = m.set_mission([{'lat': lat0, 'lon': lon0 + 0.01, 'alt': 0}], mission_id=2, source='fc')
+    check("비행 중 새 미션은 보류", not changed and m.mission_id == 1)
+    at(0, t, mot=0); t += 0.1
+    check("디스암 후 보류 미션 적용", m.mission_id == 2)
+
+    f = {**m.get_error_fields(), **m.get_status_fields()}
+    check("InfluxDB 필드 — 플래그는 int", isinstance(f['error_route_deviation'], int)
+          and isinstance(f['route_gate'], int), str(f))
+    check("상태값은 error_ 접두어를 쓰지 않음 (/^error_/ 패널 오염 방지)",
+          list(m.get_error_fields()) == ['error_route_deviation']
+          and not any(k.startswith('error_') for k in m.get_status_fields()))
+
+    # flight_mode 의미 불일치 진단 — FC 가 1(Auto) 만 보내면 (2,) 게이트가 영원히 닫힌다
+    import logging as _lg
+    class H(_lg.Handler):
+        def __init__(self): super().__init__(); self.msgs = []
+        def emit(self, r): self.msgs.append(r.getMessage())
+    md = RouteMonitor()
+    h = H(); md.logger.addHandler(h)
+    md.home = (lat0, lon0); md.set_mission(wps, mission_id=1, source='file')
+    la, lo = local_to_latlon(50, 0, lat0, lon0)
+    for i in range(700):
+        md.check(tel(la, lo, mode=1), 0x11, now=i * 0.1)
+    md.logger.removeHandler(h)
+    check("게이트 60초 미개방 → flight_mode 진단 경고", any('flight_mode=[1]' in m for m in h.msgs))
+    # 유예(2 s)만 반복하고 실제 판정은 못 한 경우에도 경고가 나가야 한다 (codex 지적)
+    md = RouteMonitor()
+    h = H(); md.logger.addHandler(h)
+    md.home = (lat0, lon0); md.set_mission(wps, mission_id=1, source='file')
+    for i in range(700):
+        md.check(tel(la, lo, mode=2 if (i % 30) < 10 else 1), 0x11, now=i * 0.1)   # 1 s 씩만 미션 모드
+    md.logger.removeHandler(h)
+    check("  유예만 반복(실제 판정 0회) → 진단 경고", any('60초' in m for m in h.msgs))
+
+    # 진행 구간 추적(progress) vs 전체 최단거리(nearest) — 되돌아가기
+    #   경로 홈(0,0) → WP1(200,0) → WP2(200,-200) → WP3(0,-200)
+    #   WP1 도착 후 다음 구간으로 가지 않고 왔던 길로 되돌아간다 (이미 지난 구간 위)
+    big = [{'lat': la, 'lon': lo, 'alt': 0.0} for la, lo in
+           (local_to_latlon(n, e, lat0, lon0) for n, e in [(200, 0), (200, -200), (0, -200)])]
+    path = ([(n, 0.0) for n in range(0, 201, 2)] +           # 1구간 정상 비행
+            [(200.0, -e) for e in range(0, 11, 2)] +           # 2구간 진입 10 m
+            [(200 - n, -10.0 + n * 0.1) for n in range(0, 101, 2)])  # 되돌아감
+    res = {}
+    for mode in ('progress', 'nearest'):
+        mm = RouteMonitor(mode=mode)
+        mm.home = (lat0, lon0)
+        mm.set_mission(big, 1, 'file')
+        first = None
+        for i, (n, e) in enumerate(path):
+            la, lo = local_to_latlon(n, e, lat0, lon0)
+            mm.check(tel(la, lo), 0x11, now=i * 0.1)     # 0x11 은 수십 Hz 로 들어온다
+            if mm.active and first is None:
+                first = (n, e)
+        res[mode] = first
+    check("progress — 지난 구간으로 되돌아가기 감지", res['progress'] is not None,
+          f"감지 위치 N={res['progress'][0]:.0f} m" if res['progress'] else "")
+    check("nearest — 되돌아가기 못 잡음 (모드 차이 확인)", res['nearest'] is None)
+
+    # FC 회신 — v4: 경로 모니터는 항상 판정을 넘기고, 송신 여부는 ErrorSender 가 결정한다
+    class FakeSender:
+        def __init__(self): self.calls = []
+        def set_error(self, et, s, source=None, now=None): self.calls.append((et.value, s, source))
+    m3 = RouteMonitor(error_sender=(fs3 := FakeSender()))
+    m3.home = (lat0, lon0); m3.set_mission(wps, 1, 'file')
+    tt = 0.0
+    for _ in range(40):                    # 안정화 2s + 지속 1s 이상
+        la, lo = local_to_latlon(50, 30, lat0, lon0)
+        m3.check(tel(la, lo), 0x11, now=tt); tt += 0.1
+    check("경로 이탈 → Position_Control_Error 판정 전달 (source=route)",
+          ('position_control_error', True, 'route') in fs3.calls)
