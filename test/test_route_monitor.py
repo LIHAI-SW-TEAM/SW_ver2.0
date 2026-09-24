@@ -354,3 +354,230 @@ def test_logic():
         m3.check(tel(la, lo), 0x11, now=tt); tt += 0.1
     check("경로 이탈 → Position_Control_Error 판정 전달 (source=route)",
           ('position_control_error', True, 'route') in fs3.calls)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [3-1] codex 2차 리뷰 재현 시나리오 (회귀 방지)
+# ══════════════════════════════════════════════════════════════
+def test_review_regressions():
+    print("\n[3-1] 2차 교차검토 지적 사항 재현 → 수정 확인")
+    lat0, lon0 = 37.5000000, 127.0000000
+
+    def LL(n, e):
+        return local_to_latlon(n, e, lat0, lon0)
+
+    def mon(points, **kw):
+        m = RouteMonitor(**kw)
+        m.home = (lat0, lon0)
+        m.set_mission([{'lat': la, 'lon': lo, 'alt': 0} for la, lo in (LL(n, e) for n, e in points)], 1, 'file')
+        return m
+
+    def fly(m, path, t0=0.0, dt=0.1, **kw):
+        t = t0
+        for n, e in path:
+            la, lo = LL(n, e)
+            m.check(tel(la, lo, **kw), 0x11, now=t)
+            t += dt
+        return t
+
+    # #1 새 미션 수신 중이면 이전 경로로 판정하지 않는다
+    m = mon([(100, 0)])
+    newB = wp_list([LL(0, 100), LL(100, 100)], mission_id=2)
+    m.on_mission_frame(0x18, newB[0], now=0.0)                    # 2개 중 1개만 수신
+    t = fly(m, [(50, 100)] * 40)
+    check("#1 새 미션 미완성 — 이전 경로로 판정 안 함(경보 없음)", not m.active and not m.gate_open,
+          f"mission_state={m.mission_state}")
+    m.on_mission_frame(0x18, newB[1], now=t)
+    fly(m, [(50, 100)] * 40, t0=t, mot=0)                          # 디스암 상태에서 완성 → 적용
+    check("  완성되면 새 경로 적용", m.mission_id == 2 and m.route_ready)
+    m2 = mon([(100, 0)])
+    bad = wp_list([LL(0, 100), LL(100, 100)], mission_id=3)
+    bad = [p[:14] + struct.pack('<H', struct.unpack_from('<H', p, 14)[0] ^ 0xFFFF) for p in bad]  # 목록 전체 같은 틀린 CRC
+    for p in bad:
+        m2.on_mission_frame(0x18, p, now=0.0)
+    fly(m2, [(50, 100)] * 40)
+    check("#1 새 미션 CRC 오류 — 이전 경로로 판정 안 함", not m2.active and m2.mission_state == MISSION_ERROR)
+
+    # #2 평행 왕복 경로에서 순간 GPS 오차 → 미래 구간으로 잘못 건너뛰지 않는다
+    m = mon([(100, 0), (100, 30), (0, 30)])
+    path = [(n, 0.0) for n in range(0, 50, 1)] + [(50, 16)] + [(n, 0.0) for n in range(50, 100, 1)]
+    fly(m, [(0, 0)] * 25 + path)
+    check("#2 평행 구간 근처 순간 튐 16 m — 구간 유지 · 경보 없음",
+          not m.active and m.alert_count == 0 and m.segment in (0, 1), f"seg={m.segment} max={m.max_xtrack_m:.1f}")
+    # 그래도 정상적으로 코너를 돌면 진행한다
+    m = mon([(100, 0), (100, 30), (0, 30)])
+    fly(m, [(0, 0)] * 25 + [(n, 0.0) for n in range(0, 101, 1)] + [(100.0, e) for e in range(0, 31, 1)]
+        + [(n, 30.0) for n in range(100, -1, -1)])
+    check("  정상 코너 진행 — 마지막 구간(#2)까지 진행 · 경보 없음", m.segment == 2 and not m.alert_count,
+          f"seg={m.segment}")
+
+    # #3 v4 프로토콜 — 0x16 Byte5 = Flight Mode, 자이로 = 0x14 Byte 9~14
+    from parsers.universal_parser import UniversalParser
+    up = UniversalParser()
+    r16 = up.parse_message(0x16, bytes([1, 1, 2]) + bytes(13))
+    check("#3 0x16 Byte5 → flight_mode (2 = Emergency)", r16['flight_mode'] == 2 and r16['gcs_status'] == 1)
+    r14 = up.parse_message(0x14, struct.pack('<hhhhhh', 100, 200, -300, 57, -12, 3) + bytes(4))
+    check("#3 0x14 Byte 9~14 → 자이로 deg/s (×0.01)",
+          abs(r14['gyro_x'] - 0.57) < 1e-9 and abs(r14['gyro_y'] + 0.12) < 1e-9 and abs(r14['target_z'] + 3.0) < 1e-9)
+    check("#3 0x13 에는 자이로가 없다", 'gyro_x' not in (up.parse_message(0x13, bytes(16)) or {}))
+
+    # #4 0x11 만 끊기고 다른 메시지는 계속 → 게이트 닫힘
+    m = mon([(100, 0)])
+    t = fly(m, [(0, 0)] * 25 + [(10, 0)] * 5)
+    was = m.gate_open
+    x = tel(*LL(10, 0))
+    for i in range(10):
+        m.check(x, 0x17, now=t + i * 0.1)
+    check("#4 0x11 0.5 s 넘게 중단 → route_gate=0", was and not m.gate_open,
+          f"{m.get_status_fields()['route_gate']}")
+
+    # #6 FC 송신 실패 후 재전송 (v4 펄스)
+    from communication.error_sender import ErrorSender
+    from config.error_config import ErrorType
+    class FakeSerial:
+        def __init__(self): self.is_open, self.frames = False, []
+        def write(self, b): self.frames.append(bytes(b))
+        def flush(self): pass
+    es = ErrorSender(send_enabled=True, auto_send={'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True})
+    es.serial_conn = FakeSerial()
+    es.connect = lambda: False
+    es.set_error(ErrorType.POSITION_CONTROL_ERROR, True, source='route', now=0.0)   # 포트 닫힘 → 실패
+    check("#6 송신 실패 시 프레임 없음 · 큐에 대기", not es.serial_conn.frames and es.pending() == 2)
+    es.serial_conn.is_open = True
+    es.tick(now=1.0)
+    es.tick(now=1.11)                       # 정상은 에러 송신 성공(1.0 s) 100 ms 뒤
+    fr = es.serial_conn.frames
+    check("  포트 복구 후 재전송 — 에러 ×3 (Byte9=1) → 정상 ×3 순서",
+          len(fr) == 6 and all(x[9] == 1 for x in fr[:3]) and all(_flags(x) == [] for x in fr[3:]))
+    check("  재전송 후 대기 없음", es.pending() == 0)
+
+    # #7 수동 주입(hold) 플래그는 자동 판정 해제에 지워지지 않는다 (latch 방식)
+    es = ErrorSender(send_enabled=True, send_mode='latch', auto_send={'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True})
+    es.serial_conn = FakeSerial(); es.serial_conn.is_open = True
+    es.send_manual({ErrorType.POSITION_CONTROL_ERROR: True}, mode='hold', now=0.0)
+    es.set_error(ErrorType.POSITION_CONTROL_ERROR, True, source='route', now=0.1)
+    es.set_error(ErrorType.POSITION_CONTROL_ERROR, False, source='route', now=0.2)
+    check("#7 [latch] 자동 해제 후에도 수동 플래그 유지 (byte 9 = 1)", es.serial_conn.frames[-1][9] == 1)
+    es.send_manual({ErrorType.POSITION_CONTROL_ERROR: False}, mode='hold', now=0.3)
+    check("  수동 --off 로만 내려감 (byte 9 = 0)", es.serial_conn.frames[-1][9] == 0)
+    es.set_error(ErrorType.POSITION_CONTROL_ERROR, True, source='route', now=0.4)
+    es.send_manual({ErrorType.POSITION_CONTROL_ERROR: False}, mode='hold', now=0.5)
+    check("  수동 --off 는 자동 판정 플래그를 지우지 않음 (byte 9 = 1)",
+          es.serial_conn.frames[-1][9] == 1 and es.current_errors[ErrorType.POSITION_CONTROL_ERROR])
+    es.clear_all_errors(now=0.6)
+    check("  --clear 는 전부 강제 해제 (byte 9 = 0)", es.serial_conn.frames[-1][9] == 0)
+
+    # #7b 같은 비트를 쓰는 판정끼리 서로 해제하지 않는다 (source 별 상태)
+    es = ErrorSender(send_enabled=True, auto_send={'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True})
+    es.set_error(ErrorType.IMU_ERROR, True, source='vibration', now=0.0)
+    es.set_error(ErrorType.IMU_ERROR, True, source='sensor_freeze:ACC', now=0.0)
+    es.set_error(ErrorType.IMU_ERROR, False, source='vibration', now=0.1)
+    check("#7b 진동 해제돼도 가속도 동결이 남아 있으면 IMU 감지 유지",
+          es.current_errors[ErrorType.IMU_ERROR])
+
+    # #6b 포트가 닫혀 있으면 재연결을 시도한다 (5 s 간격)
+    es = ErrorSender(send_enabled=True, auto_send={'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True})
+    calls = []
+    def fake_connect():
+        calls.append(1)
+        es.serial_conn = FakeSerial(); es.serial_conn.is_open = True
+        return True
+    es.connect = fake_connect
+    es.set_error(ErrorType.GPS_ERROR, True, source='gps', now=10.0)    # serial_conn None → 재연결
+    check("#6b 포트 미연결 → 재연결 후 송신", calls and es.serial_conn.frames
+          and es.serial_conn.frames[-1][4] == 1)
+
+    # 펄스 세부 — 100 ms 안에 다른 비트가 켜지면 합쳐서 다시 보내고 정상은 뒤로 미룬다
+    es = ErrorSender(send_enabled=True, auto_send={'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True})
+    es.serial_conn = FakeSerial(); es.serial_conn.is_open = True
+    es.set_error(ErrorType.IMU_ERROR, True, source='imu', now=0.0)
+    es.set_error(ErrorType.GPS_ERROR, True, source='gps', now=0.05)
+    es.tick(now=0.12)
+    # 정상 타이머는 마지막 에러 송신 성공(0.05 s)부터 100 ms → 0.15 s
+    check("펄스 병합 — 50 ms 뒤 GPS 추가: 두 번째 에러 패킷에 IMU+GPS, 정상은 0.15 s 에",
+          len(es.serial_conn.frames) == 6 and _flags(es.serial_conn.frames[5]) == [4, 5])
+    es.tick(now=0.16)
+    check("  0.15 s 에 정상 ×3", len(es.serial_conn.frames) == 9 and _flags(es.serial_conn.frames[-1]) == [])
+    es.set_error(ErrorType.IMU_ERROR, False, source='imu', now=0.5)
+    check("  해제(하강 에지)는 송신 안 함 (pulse)", len(es.serial_conn.frames) == 9)
+    es.set_error(ErrorType.IMU_ERROR, True, source='vibration', now=0.6)
+    check("  같은 비트(IMU)를 2 s 안에 다른 판정이 다시 켜도 중복 펄스 없음", len(es.serial_conn.frames) == 9)
+    es.set_error(ErrorType.IMU_ERROR, False, source='vibration', now=0.7)
+    es.set_error(ErrorType.IMU_ERROR, True, source='vibration', now=3.0)
+    es.tick(now=3.2)
+    check("  2 s 지나 다시 켜지면 새 펄스", len(es.serial_conn.frames) == 15)
+    # 재연결로 에러가 늦게 나가도 정상 패킷이 앞지르지 않는다
+    es = ErrorSender(send_enabled=True, auto_send={'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True})
+    es.serial_conn = FakeSerial(); es.connect = lambda: False
+    es.set_error(ErrorType.GPS_ERROR, True, source='gps', now=0.0)
+    es.tick(now=0.2)                                         # 포트 닫힘 — 아무것도 못 보냄
+    es.serial_conn.is_open = True
+    es.tick(now=0.6)
+    fr = es.serial_conn.frames
+    check("  늦은 송신: 에러 ×3 먼저, 정상은 그 뒤 100 ms 까지 보류",
+          len(fr) == 3 and fr[0][4] == 1 and es.pending() == 1)
+    es.tick(now=0.71)
+    check("  … 그리고 100 ms 뒤 정상 ×3", len(es.serial_conn.frames) == 6 and _flags(es.serial_conn.frames[-1]) == [])
+    off = ErrorSender(send_enabled=True, auto_send={**{'gps': True, 'imu': True, 'battery': True, 'sensor_freeze': True, 'vibration': True, 'route': True}, 'route': False})
+    off.serial_conn = FakeSerial(); off.serial_conn.is_open = True
+    off.set_error(ErrorType.POSITION_CONTROL_ERROR, True, source='route', now=0.0)
+    check("auto_send.route=false → 송신 안 함 · 감지는 기록",
+          not off.serial_conn.frames and off.current_errors[ErrorType.POSITION_CONTROL_ERROR])
+
+    # #8 NTP 로 벽시계가 뒤로 가도 지속시간 판정 유지 (monotonic)
+    import error_detection.route_monitor as RMmod
+    m = mon([(100, 0)])
+    clock = {'mono': 100.0, 'wall': 1_700_000_000.0}
+    real_time, real_mono = RMmod.time.time, RMmod.time.monotonic
+    RMmod.time.time = lambda: clock['wall']
+    RMmod.time.monotonic = lambda: clock['mono']
+    try:
+        for i in range(60):
+            la, lo = LL(50, 0 if i < 30 else 30)
+            m.check(tel(la, lo), 0x11)
+            clock['mono'] += 0.1
+            clock['wall'] += 0.1 if i != 40 else -30.0             # 이탈 1초 째에 벽시계 30초 역행
+    finally:
+        RMmod.time.time, RMmod.time.monotonic = real_time, real_mono
+    check("#8 벽시계 30 s 역행에도 경보 정상 발생", m.active)
+
+    # #10 디스암(0x17) 즉시 게이트·편차 표시 내림
+    m = mon([(100, 0)])
+    t = fly(m, [(0, 0)] * 25 + [(50, 10)] * 5)
+    was = (m.gate_open, round(m.xtrack_m))
+    m.check(tel(*LL(50, 10), mot=0), 0x17, now=t)
+    check("#10 0x17 디스암 → 즉시 route_gate=0 · xtrack=0", was == (True, 10)
+          and not m.gate_open and m.xtrack_m == 0.0, f"before={was}")
+
+    # #2 시작 구간 — 첫 구간 근처에서 게이트가 열리면 첫 구간부터 (평행 미래 구간이 더 가까워도)
+    m = mon([(100, 0), (100, 8), (0, 8)])                       # 8 m 간격 평행 왕복
+    fly(m, [(0, 5.0)] * 21)            # 유예 2.0 s 직후 첫 판정 — 첫 구간 5 m, 미래 구간(#2) 3 m
+    check("#2 시작 구간 = 첫 구간 (더 가까운 평행 미래 구간을 고르지 않음)", m.segment == 0,
+          f"seg={m.segment}")
+
+    # #9 include_home=false + WP 1개 거부
+    m = RouteMonitor(include_home=False)
+    ok = m.set_mission([{'lat': LL(100, 0)[0], 'lon': LL(100, 0)[1], 'alt': 0}], 1, 'file')
+    check("#9 include_home=false + WP 1개 → 거부", not ok and not m.has_route)
+
+    # #10 새 미션에서 편차·최대편차 초기화
+    m = mon([(100, 0)])
+    fly(m, [(0, 0)] * 25 + [(50, 40)] * 20)
+    before = m.max_xtrack_m
+    m.set_mission([{'lat': LL(0, 100)[0], 'lon': LL(0, 100)[1], 'alt': 0}], 9, 'fc') if not m._armed else None
+    fly(m, [(0, 0)] * 2, t0=100, mot=0)
+    m.set_mission([{'lat': LL(0, 100)[0], 'lon': LL(0, 100)[1], 'alt': 0}], 9, 'file')
+    check("#10 새 미션 적용 시 편차 통계 초기화", before > 30 and m.max_xtrack_m == 0.0 and m.segment == -1)
+
+    # 설정값 검증
+    m = RouteMonitor(threshold_m=-1, trigger_s=-1, allowed_flight_modes=2)
+    check("설정 검증 — 음수 임계·지속은 기본값, flight_modes 정수 허용",
+          m.threshold_m == 20.0 and m.trigger_s == 1.0 and m.allowed_flight_modes == (2,))
+    from config.system_config import SystemConfig
+    import tempfile, json as _j
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+        _j.dump({'route_monitor': {'flight_modes': 2, 'threshold_m': 25}}, f)
+    sc = SystemConfig(f.name)
+    os.remove(f.name)
+    check("설정 로드 — flight_modes: 2 (배열 아님)도 적용, 다른 키 유지",
+          sc.route_monitor.flight_modes == (2,) and sc.route_monitor.threshold_m == 25)
