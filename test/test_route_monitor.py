@@ -581,3 +581,18 @@ def test_review_regressions():
     os.remove(f.name)
     check("설정 로드 — flight_modes: 2 (배열 아님)도 적용, 다른 키 유지",
           sc.route_monitor.flight_modes == (2,) and sc.route_monitor.threshold_m == 25)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [4] HILS 재생
+# ══════════════════════════════════════════════════════════════
+def find_hils():
+    env = os.environ.get('HILS_DIR')
+    cands = [env] if env else []
+    cands += [os.path.join(ROOT, '..', 'AI모델', 'HILS_시뮬레이션'),
+              os.path.join(ROOT, '..', 'HILS_시뮬레이션'),
+              os.path.join(ROOT, 'HILS_시뮬레이션')]
+    for p in cands:
+        if p and os.path.isdir(os.path.join(p, 'csv')):
+            return os.path.normpath(p)
+    return None
