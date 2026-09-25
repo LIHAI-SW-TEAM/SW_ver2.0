@@ -596,3 +596,8 @@ def find_hils():
         if p and os.path.isdir(os.path.join(p, 'csv')):
             return os.path.normpath(p)
     return None
+
+
+def load(base, name):
+    with open(os.path.join(base, 'csv', name + '.csv'), newline='') as f:
+        return list(csv.DictReader(f))
