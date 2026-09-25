@@ -601,3 +601,58 @@ def find_hils():
 def load(base, name):
     with open(os.path.join(base, 'csv', name + '.csv'), newline='') as f:
         return list(csv.DictReader(f))
+
+
+def rdp(pts, eps):
+    """Ramer–Douglas–Peucker 단순화."""
+    if len(pts) < 3:
+        return pts
+    a, b = pts[0], pts[-1]
+    dmax, idx = -1.0, 0
+    for i in range(1, len(pts) - 1):
+        d = point_to_segment(pts[i][0], pts[i][1], a[0], a[1], b[0], b[1])
+        if d > dmax:
+            dmax, idx = d, i
+    if dmax > eps:
+        return rdp(pts[:idx + 1], eps)[:-1] + rdp(pts[idx:], eps)
+    return [a, b]
+
+
+def fc_origin(rows):
+    """FC 로컬 좌표(GPS_*_dist, Target_Position_*) 의 원점 위경도.
+
+    파일 첫 행은 FC 홈이 아닐 수 있다(normal_03 은 첫 행이 홈에서 약 23 m).
+    위경도와 GPS_north/east_dist 의 관계로 원점을 역산한다(미션 구간 중앙값).
+    """
+    la, lo = [], []
+    for r in rows:
+        if r['Flight_Mode'] != '2':
+            continue
+        lat, lon = float(r['Latitude']), float(r['Longitude'])
+        n, e = float(r['GPS_north_dist']), float(r['GPS_east_dist'])
+        la.append(lat - math.degrees(n / EARTH_RADIUS_M))
+        lo.append(lon - math.degrees(e / (EARTH_RADIUS_M * math.cos(math.radians(lat)))))
+    la.sort(); lo.sort()
+    return la[len(la) // 2], lo[len(lo) // 2]
+
+
+def route_from_flight(rows):
+    """미션 구간 추종점 궤적 → 웨이포인트(위경도). 첫 점(이륙 직후 호버점)은 홈 구간이 대신한다."""
+    lat0, lon0 = fc_origin(rows)
+    tr = [(float(r['Target_Position_X']), float(r['Target_Position_Y']))
+          for r in rows if r['Flight_Mode'] == '2']
+    simp = rdp(tr[::5], 1.0)
+    return [{'lat': la, 'lon': lo, 'alt': 0.0}
+            for la, lo in (local_to_latlon(n, e, lat0, lon0) for n, e in simp)], simp
+
+
+class Perp:
+    """진행 방향의 수직(왼쪽)으로 dist(t) 만큼 밀어낸 합성 이탈.
+
+    고정 방향으로 밀면 코너를 돈 뒤 '경로를 따라' 밀리는 셈이 되어 이탈이 아니게 된다.
+    진행 방향은 HILS 의 GPS 속도로 정한다(저속이면 직전 방향 유지).
+    """
+    def __init__(self, dist_fn, side=+1):
+        self.dist_fn = dist_fn
+        self.side = side            # +1 = 진행 방향 왼쪽, -1 = 오른쪽
+        self.u = (1.0, 0.0)
