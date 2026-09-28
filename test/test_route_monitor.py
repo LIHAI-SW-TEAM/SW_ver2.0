@@ -656,3 +656,115 @@ class Perp:
         self.dist_fn = dist_fn
         self.side = side            # +1 = 진행 방향 왼쪽, -1 = 오른쪽
         self.u = (1.0, 0.0)
+
+    def __call__(self, t, n, e, r):
+        vn, ve = float(r['GPS_north_speed']), float(r['GPS_east_speed'])
+        sp = math.hypot(vn, ve)
+        if sp > 0.3:
+            self.u = (vn / sp, ve / sp)
+        d = self.dist_fn(t) * self.side
+        return -self.u[1] * d, self.u[0] * d
+
+
+def replay(rows, waypoints, offset=None, cfg=None):
+    """offset(t, n, e, row) -> (dn, de) 로 위치를 합성 변형할 수 있다."""
+    m = RouteMonitor(**(cfg or {}))
+    alerts = []
+    m.set_alert_sink(alerts.append)
+    m.set_mission(waypoints, mission_id=1, source='file')
+    lat0, lon0 = float(rows[0]['Latitude']), float(rows[0]['Longitude'])
+    for r in rows:
+        t = float(r['t_s'])
+        la, lo = float(r['Latitude']), float(r['Longitude'])
+        if offset:
+            n, e = latlon_to_local(la, lo, lat0, lon0)
+            dn, de = offset(t, n, e, r)
+            la, lo = local_to_latlon(n + dn, e + de, lat0, lon0)
+        x = tel(la, lo, mot=int(float(r['Motor1'])), mode=int(float(r['Flight_Mode'])),
+                nsv=int(float(r['numSV'])))
+        m.check(x, 0x11, now=t)
+    first = next((a for a in alerts if a['active'] == 1), None)
+    return m, first, alerts
+
+
+def test_hils():
+    print("\n[4] HILS 재생 — 실비행 오탐 + 합성 이탈 검출")
+    base = find_hils()
+    if base is None:
+        print("  SKIP  HILS 데이터 없음 (HILS_DIR 환경변수 또는 ../AI모델/HILS_시뮬레이션)")
+        return
+    with open(os.path.join(base, 'labels.csv'), newline='', encoding='utf-8-sig') as f:
+        labels = {r['file'].replace('.csv', ''): r for r in csv.DictReader(f)}
+
+    flights = {n: load(base, n) for n in labels}
+    # 미션 2종: WP4 = normal_01 · imu_01 · frz_02,  WP5 = 나머지 (HILS README §1)
+    wp4 = {'normal_01', 'imu_01', 'frz_02'}
+    routes = {}
+    for src in ('normal_01', 'normal_02', 'normal_03'):
+        routes[src], simp = route_from_flight(flights[src])
+        print(f"        복원 경로 {src}: 꼭짓점 {len(simp)}개  "
+              + " → ".join(f"({n:.0f},{e:.0f})" for n, e in simp))
+
+    def route_for(name):
+        if name in wp4:
+            return routes['normal_01']               # WP4 완주 비행은 normal_01 뿐
+        return routes['normal_03'] if name == 'normal_02' else routes['normal_02']
+
+    print(f"\n        {'비행':10s} {'라벨':14s} {'최대편차':>8s}  결과")
+    fp = 0
+    for name in sorted(flights):
+        m, first, _ = replay(flights[name], route_for(name))
+        lab = labels[name]['label']
+        res = '경보 없음' if first is None else f"경보 t={first['time_ns']/1e9:.1f}s ({first['value']:.1f} m)"
+        if first and lab == 'NORMAL':
+            fp += 1
+        print(f"        {name:10s} {lab:14s} {m.max_xtrack_m:7.1f}m  {res}")
+    normal_fp = sum(1 for n in flights if labels[n]['label'] == 'NORMAL'
+                    and replay(flights[n], route_for(n))[1])
+    check("정상 6비행 오탐 0 (progress)", normal_fp == 0, f"{normal_fp}/6")
+    nfp = sum(1 for n in flights if labels[n]['label'] == 'NORMAL'
+              and replay(flights[n], route_for(n), cfg={'mode': 'nearest'})[1])
+    check("정상 6비행 오탐 0 (nearest)", nfp == 0, f"{nfp}/6")
+    allfp = sum(1 for n in flights if replay(flights[n], route_for(n))[1])
+    check("19비행 전체 — 실제 경로 이탈이 없으므로 경보 0", allfp == 0, f"{allfp}/19")
+    maxdev = max(replay(flights[n], route_for(n))[0].max_xtrack_m
+                 for n in flights if labels[n]['label'] == 'NORMAL')
+    check("정상 비행 최대 편차가 기준(20 m)의 절반 미만", maxdev < 10.0, f"{maxdev:.1f} m")
+
+    # 합성 이탈 — 미션 중간 시점에서 동쪽으로 이탈
+    rows = flights['normal_04']
+    ts = [float(r['t_s']) for r in rows if r['Flight_Mode'] == '2']
+    t_inj = ts[0] + (ts[-1] - ts[0]) * 0.4
+    route = route_for('normal_04')
+
+    def step(dist):
+        return Perp(lambda t: dist if t >= t_inj else 0.0)
+
+    for dist, expect in ((25.0, True), (40.0, True), (12.0, False)):
+        _, first, _ = replay(rows, route, offset=step(dist))
+        if expect:
+            lat = (first['time_ns'] / 1e9 - t_inj) if first else None
+            check(f"계단 이탈 {dist:.0f} m → 검출", first is not None,
+                  f"지연 {lat:.2f}s" if lat is not None else "미검출")
+            if lat is not None:
+                check("  검출 지연 ≤ trigger_s+0.2s", lat <= 1.2, f"{lat:.2f}s")
+        else:
+            check(f"계단 이탈 {dist:.0f} m (기준 미만) → 경보 없음", first is None)
+
+    # 완만한 표류 0.5 m/s — 경로 편차가 20 m 를 넘는 시각 + 1 s 근처에서 검출되어야 한다
+    # HILS 미션은 반시계(좌회전) 사각형 38 x 25 m 이다. 바깥쪽(오른쪽) 표류로 검증한다.
+    # 안쪽은 어느 점이든 경로에서 12.5 m 이내라 20 m 이탈이 물리적으로 생기지 않는다(한계).
+    m, first, _ = replay(rows, route, offset=Perp(lambda t: max(0.0, t - t_inj) * 0.5, side=-1))
+    lat = first['time_ns'] / 1e9 - t_inj if first else None
+    check("완만한 표류 0.5 m/s (바깥쪽) → 검출", first is not None,
+          f"이탈 시작 후 {lat:.1f}s, 편차 {first['value']:.1f} m (20 m 도달 40s + 지속 1s)" if first else "")
+    if lat is not None:
+        check("  표류 검출 시각이 이론값(41s) ±2s", abs(lat - 41.0) <= 2.0, f"{lat:.1f}s")
+    for side, nm in ((+1, '왼쪽'), (-1, '오른쪽')):
+        _, first, _ = replay(rows, route, offset=step(25.0).__class__(lambda t: 25.0 if t >= t_inj else 0.0, side=side))
+        check(f"계단 이탈 25 m {nm} → 검출", first is not None)
+
+    # 짧은 튐(GPS 순간 오차) 0.5 s 동안 30 m → 경보 없음
+    _, first, _ = replay(rows, route,
+                         offset=Perp(lambda t: 30.0 if t_inj <= t < t_inj + 0.5 else 0.0))
+    check("0.5s 순간 튐 30 m → 경보 없음 (지속시간 필터)", first is None)
