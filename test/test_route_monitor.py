@@ -768,3 +768,81 @@ def test_hils():
     _, first, _ = replay(rows, route,
                          offset=Perp(lambda t: 30.0 if t_inj <= t < t_inj + 0.5 else 0.0))
     check("0.5s 순간 튐 30 m → 경보 없음 (지속시간 필터)", first is None)
+
+
+# ══════════════════════════════════════════════════════════════
+#  [5] 통합 — main.py 시스템에 FC 바이트 프레임 주입
+# ══════════════════════════════════════════════════════════════
+def test_e2e():
+    print("\n[5] 통합 — main.FCTelemetrySystem 에 실제 20B 프레임 주입 (UART·InfluxDB 없이)")
+    import time as _t
+    import main as app
+    sysm = app.FCTelemetrySystem()
+    rm = sysm.system_monitor.route_monitor
+    rm.settle_s, rm.trigger_s = 0.3, 0.3          # 실시간 진행이라 짧게
+    points = []
+    sysm.batch_writer.write_data = lambda p: points.append(p) or True
+    # start() 가 하는 연결 중 UART·InfluxDB 를 제외한 부분
+    sysm.system_monitor.set_alert_sink(sysm._emit_alert)
+    sysm.fc_receiver.add_data_callback(sysm._on_telemetry_received)
+    rx = sysm.fc_receiver
+
+    lat0, lon0 = 37.5000000, 127.0000000
+    wps = [local_to_latlon(n, e, lat0, lon0) for n, e in [(100, 0), (100, -100)]]
+    for p in wp_list(wps, mission_id=21):
+        rx._parse_message(build_frame(0x18, p))
+    check("0x18 프레임 → 경로 설정", rm.mission_id == 21 and len(rm.waypoints) == 2)
+
+    def f11(n, e, nsv=12):
+        la, lo = local_to_latlon(n, e, lat0, lon0)
+        pl = struct.pack('<llhhhBB', int(round(la * 1e7)), int(round(lo * 1e7)),
+                         int(n * 100), int(e * 100), 0, 0, nsv)
+        return build_frame(0x11, pl[:16])
+    f16 = build_frame(0x16, bytes([1, 1, 1]) + bytes(13))           # byte5 = flight_mode 1 (Auto)
+    f17 = build_frame(0x17, struct.pack('<hhhhhh', 1500, 1500, 1500, 1500, 0, 0) + bytes(4))
+
+    def run(sec, n, e):
+        end = _t.time() + sec
+        while _t.time() < end:
+            for fr in (f16, f17, f11(n, e)):
+                rx._parse_message(fr)
+            _t.sleep(0.02)
+    run(0.6, 0, 0)                 # 홈 설정 + 유예
+    run(0.6, 50, 0)
+    check("경로 위 — 경보 없음", not rm.active and rm.gate_open, f"xtrack={rm.xtrack_m:.1f} m")
+    run(0.8, 50, 30)
+    check("30 m 이탈 → 경보", rm.active, f"xtrack={rm.xtrack_m:.1f} m")
+    tele = [p for p in points if p['measurement'] == 'fc_telemetry']
+    alerts = [p for p in points if p['measurement'] == 'fc_alerts'
+              and p['tags'].get('alert_type') == 'route_deviation']
+    last = tele[-1]['fields'] if tele else {}
+    check("fc_telemetry 에 error_route_deviation=1 · route_xtrack_m 기록",
+          last.get('error_route_deviation') == 1 and last.get('route_xtrack_m', 0) > 20,
+          f"{ {k: last.get(k) for k in ('error_route_deviation', 'route_xtrack_m', 'route_gate', 'route_segment', 'route_mission_state')} }")
+    check("fc_alerts 에 route_deviation 발생 기록", any(a['fields']['active'] == 1 for a in alerts))
+    lp = sysm.batch_writer._to_line_protocol(tele[-1]) if tele else ''
+    check("Line Protocol 변환 정상", lp and 'error_route_deviation=1' in lp and 'route_xtrack_m=' in lp)
+    es = sysm.system_monitor.error_sender
+    check("FC 회신 기본 차단 — 감지는 기록, 송신 패킷 0",
+          es.current_errors.get(__import__('config.error_config', fromlist=['ErrorType']).ErrorType.POSITION_CONTROL_ERROR)
+          and es.sent_packets == 0)
+
+
+def main():
+    print("=" * 74)
+    print("웨이포인트 경로 이탈 감지 검증")
+    print("=" * 74)
+    test_geometry()
+    test_frames()
+    test_logic()
+    test_review_regressions()
+    test_hils()
+    test_e2e()
+    print("\n" + "=" * 74)
+    print(f"결과: {PASS}/{PASS + FAIL} PASS" + ("  — 전부 통과" if FAIL == 0 else f"  — {FAIL} 실패"))
+    print("=" * 74)
+    return 1 if FAIL else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
