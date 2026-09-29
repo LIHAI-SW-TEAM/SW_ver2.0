@@ -1,0 +1,663 @@
+{
+  "uid": "fc-forecast-anomaly",
+  "title": "FC Forecast & Anomaly — 실측 vs 예측선",
+  "description": "실측선과 N초 후 예측선을 겹쳐 표시한다. 예측값은 미래 시각으로 기록되므로 시간 범위가 now+10s 까지 열려 있어야 한다.",
+  "tags": [
+    "fc",
+    "telemetry",
+    "forecast",
+    "anomaly"
+  ],
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1s",
+  "time": {
+    "from": "now-5m",
+    "to": "now+10s"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1s",
+      "2s",
+      "5s",
+      "10s",
+      "30s"
+    ],
+    "nowDelay": ""
+  },
+  "timezone": "browser",
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "🔮 예측선 (실측 vs 2초 후 예측)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "위치 북 (N) — 실측 vs 2초 예측",
+      "description": "2초 예측 오차 실측 0.48m. 두 선이 벌어지면 이상 신호.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"gps_north_dist\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_forecast\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pred_gps_north_dist\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthm",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": null
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pred_gps_north_dist"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "예측 (+2s)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gps_north_dist"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실측"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "위치 동 (E) — 실측 vs 2초 예측",
+      "description": "2초 예측 오차 실측 0.15m.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"gps_east_dist\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_forecast\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pred_gps_east_dist\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthm",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": null
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pred_gps_east_dist"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "예측 (+2s)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gps_east_dist"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실측"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "고도 — 실측 vs 2초 예측",
+      "description": "NED 기준이므로 음수가 상승. 2초 예측 오차 실측 0.11m.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"altitude\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_forecast\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pred_altitude\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthm",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": null
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pred_altitude"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "예측 (+2s)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "altitude"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실측"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "예측 잔차 |실측 − 예측| (평활 0.3s)",
+      "description": "사람이 보는 참고 지표. 자동 경보를 걸지 않는다 — 잔차 임계 경보는 격자탐색으로 검증했으나 실패했다(오탐 0 설정에서 검출 1/13). 경보는 룰 모니터가 담당.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_forecast_eval\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"resid_gps_north_dist_smooth\" or r[\"_field\"] == \"resid_gps_east_dist_smooth\" or r[\"_field\"] == \"resid_altitude_smooth\" or r[\"_field\"] == \"resid_pitch_smooth\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": null
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "📐 자세 — 예측 신뢰 구간이 짧다 (0.3초)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "기울기 Pitch — 실측 vs 2초 예측 (참고용)",
+      "description": "자세는 0.3초까지만 신뢰할 수 있다(2초 오차 1.5°). 고주파 변동은 예측선이 따라가지 못하는 것이 정상.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_telemetry\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pitch\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_forecast\")\n  |> filter(fn: (r) => r[\"drone_id\"] == \"drone_001\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pred_pitch\")\n  |> aggregateWindow(every: 200ms, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "resultFormat": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "degree",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": null
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pred_pitch"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "예측 (+2s)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pitch"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실측"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "state-timeline",
+      "title": "센서 동결 경보 (R5) — GPS / IMU",
+      "description": "HILS 실측: GPS 상실 검출 0.00초(FC 1.00초), 센서 동결 0.19초(FC 0.34초), 정상비행 오탐 0/6.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "aey7zmx46hse8f"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "aey7zmx46hse8f"
+          },
+          "resultFormat": "time_series",
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_alerts\")\n  |> filter(fn: (r) => r[\"_field\"] == \"active\")\n  |> filter(fn: (r) => r[\"alert_type\"] =~ /^sensor_freeze/)\n  |> aggregateWindow(every: 1s, fn: max, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"alert_type\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 80
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "동결 감지",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "rowHeight": 0.9,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "name": "안전 경보",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "aey7zmx46hse8f"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "target": {
+          "query": "from(bucket: \"fc-data\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"fc_alerts\")\n  |> filter(fn: (r) => r[\"_field\"] == \"active\")\n  |> filter(fn: (r) => r[\"_value\"] == 1)"
+        }
+      }
+    ]
+  }
+}
