@@ -1,0 +1,686 @@
+<title>failsafe 시스템 동작 설명서</title>
+<style>
+  :root{
+    --bg:#fbfbfa; --fg:#1c1c1a; --muted:#6b6b66; --line:#e2e1dd;
+    --card:#fff; --accent:#b4491f; --accent2:#1f5c7a;
+    --ok:#2f6b45; --bad:#a33131; --warn:#8a6a12; --code:#f4f3f0;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#191918;--fg:#e8e7e3;--muted:#9b9a94;--line:#33322f;--card:#212120;
+      --accent:#e0794f;--accent2:#6fb0d0;--ok:#7fc39a;--bad:#e08a8a;--warn:#d6b45c;--code:#242423;}
+  }
+  :root[data-theme="dark"]{--bg:#191918;--fg:#e8e7e3;--muted:#9b9a94;--line:#33322f;--card:#212120;
+    --accent:#e0794f;--accent2:#6fb0d0;--ok:#7fc39a;--bad:#e08a8a;--warn:#d6b45c;--code:#242423;}
+  :root[data-theme="light"]{--bg:#fbfbfa;--fg:#1c1c1a;--muted:#6b6b66;--line:#e2e1dd;--card:#fff;
+    --accent:#b4491f;--accent2:#1f5c7a;--ok:#2f6b45;--bad:#a33131;--warn:#8a6a12;--code:#f4f3f0;}
+
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);line-height:1.75;font-size:16px;
+    font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:920px;margin:0 auto;padding:56px 24px 96px}
+  h1{font-size:2.05rem;line-height:1.25;margin:0 0 8px;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:1.02rem;margin:0 0 40px}
+  h2{font-size:1.45rem;margin:64px 0 4px;letter-spacing:-.015em;padding-top:26px;border-top:1px solid var(--line)}
+  h2 .n{color:var(--accent);font-variant-numeric:tabular-nums;margin-right:10px}
+  h3{font-size:1.11rem;margin:34px 0 8px}
+  h4{font-size:.99rem;margin:22px 0 6px;color:var(--muted);font-weight:600}
+  p{margin:12px 0} ul,ol{margin:12px 0;padding-left:24px} li{margin:6px 0}
+  strong{font-weight:660}
+  code{background:var(--code);padding:2px 6px;border-radius:4px;font-size:.87em;
+    font-family:Consolas,"Courier New",monospace}
+  pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;
+    overflow-x:auto;font-size:.85rem;line-height:1.6;margin:16px 0;
+    font-family:Consolas,"Courier New",monospace}
+  pre code{background:none;padding:0}
+
+  .lead{font-size:1.05rem;background:var(--card);border:1px solid var(--line);
+    border-left:3px solid var(--accent);border-radius:8px;padding:18px 22px;margin:24px 0}
+  .note{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px;
+    margin:20px 0;font-size:.96rem}
+  .note.warn{border-left:3px solid var(--warn)}
+  .note.bad{border-left:3px solid var(--bad)}
+  .note.ok{border-left:3px solid var(--ok)}
+  .note .lbl{display:block;font-size:.75rem;letter-spacing:.09em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:7px;font-weight:700}
+
+  figure{margin:26px 0}
+  figure svg{display:block;width:100%;height:auto;background:var(--card);
+    border:1px solid var(--line);border-radius:8px}
+  figcaption{color:var(--muted);font-size:.86rem;margin-top:9px;text-align:center}
+
+  .tw{overflow-x:auto;margin:20px 0;border:1px solid var(--line);border-radius:8px}
+  table{border-collapse:collapse;width:100%;font-size:.91rem;background:var(--card)}
+  th,td{padding:9px 13px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:var(--code);font-weight:660;font-size:.84rem;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .y{color:var(--ok);font-weight:700} .n{color:var(--bad);font-weight:700}
+  .q{color:var(--warn);font-weight:700}
+
+  .steps{counter-reset:s;list-style:none;padding:0;margin:22px 0}
+  .steps>li{counter-increment:s;position:relative;padding:0 0 0 44px;margin:0 0 20px}
+  .steps>li::before{content:counter(s);position:absolute;left:0;top:1px;width:28px;height:28px;
+    border-radius:50%;background:var(--accent);color:#fff;font-size:.84rem;font-weight:700;
+    display:grid;place-items:center}
+  .steps>li b{display:block;font-size:1.03rem;margin-bottom:2px}
+
+  .toc{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 24px;margin:30px 0 46px}
+  .toc ol{margin:8px 0 0;padding-left:22px;columns:2;column-gap:32px}
+  @media(max-width:640px){.toc ol{columns:1}}
+  .toc a{color:var(--fg);text-decoration:none;border-bottom:1px solid var(--line)}
+  .toc a:hover{border-color:var(--accent)}
+  footer{margin-top:70px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:.87rem}
+</style>
+
+<div class="wrap">
+
+<h1>failsafe 시스템 동작 설명서</h1>
+<p class="sub">드론 텔레메트리 수집 · 이상 감지 · 예측 파이프라인<br>
+대상: NVIDIA Jetson · FC ↔ UART 115200 bps · 100 Hz</p>
+
+<nav class="toc">
+  <strong>목차</strong>
+  <ol>
+    <li><a href="#p1">한눈에 보기</a></li>
+    <li><a href="#p2">패킷 수신</a></li>
+    <li><a href="#p3">파싱</a></li>
+    <li><a href="#p4">4갈래 분배</a></li>
+    <li><a href="#p5">룰 모니터 6종</a></li>
+    <li><a href="#p6">예측 엔진</a></li>
+    <li><a href="#p7">FC 회신과 안전 규정</a></li>
+    <li><a href="#p8">Grafana 표시</a></li>
+    <li><a href="#p9">스레드 구조</a></li>
+    <li><a href="#p10">Jetson 배포</a></li>
+    <li><a href="#p11">현재 상태 요약</a></li>
+  </ol>
+</nav>
+
+<!-- ══════════ 1 ══════════ -->
+<h2 id="p1"><span class="n">1</span>한눈에 보기</h2>
+
+<p>비행제어기(FC)가 UART로 보내는 20바이트 메시지를 받아 <strong>네 갈래로 나눠 쓰는</strong> 시스템입니다.</p>
+
+<figure>
+<svg viewBox="0 0 900 330" role="img" aria-label="전체 데이터 흐름">
+  <defs>
+    <marker id="a1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="currentColor" opacity=".55"/>
+    </marker>
+  </defs>
+  <g font-size="12.5">
+    <!-- FC -->
+    <rect x="16" y="130" width="92" height="52" rx="6" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".3"/>
+    <text x="62" y="152" text-anchor="middle" fill="currentColor" font-weight="bold">FC</text>
+    <text x="62" y="169" text-anchor="middle" fill="currentColor" opacity=".6" font-size="11">비행제어기</text>
+
+    <line x1="112" y1="156" x2="168" y2="156" stroke="currentColor" marker-end="url(#a1)" opacity=".55"/>
+    <text x="140" y="148" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".6">20B×8</text>
+    <text x="140" y="174" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".6">100Hz</text>
+
+    <!-- 수신/파싱 -->
+    <rect x="172" y="120" width="120" height="72" rx="6" fill="#1f5c7a" fill-opacity=".14" stroke="#1f5c7a" stroke-opacity=".5"/>
+    <text x="232" y="144" text-anchor="middle" fill="currentColor" font-weight="bold">수신 · 파싱</text>
+    <text x="232" y="161" text-anchor="middle" fill="currentColor" opacity=".65" font-size="10.5">동기 · 체크섬</text>
+    <text x="232" y="177" text-anchor="middle" fill="currentColor" opacity=".65" font-size="10.5">공유 객체 갱신</text>
+
+    <!-- 팬아웃 지점 -->
+    <line x1="296" y1="156" x2="330" y2="156" stroke="currentColor" opacity=".55"/>
+    <circle cx="334" cy="156" r="4" fill="var(--accent)"/>
+    <text x="334" y="205" text-anchor="middle" font-size="10.5" fill="var(--accent)" font-weight="bold">콜백 팬아웃</text>
+
+    <!-- 4갈래 -->
+    <g>
+      <path d="M338,156 C370,156 380,42 412,42" fill="none" stroke="currentColor" opacity=".45" marker-end="url(#a1)"/>
+      <rect x="418" y="20" width="182" height="44" rx="6" fill="currentColor" fill-opacity=".06" stroke="currentColor" stroke-opacity=".25"/>
+      <text x="428" y="39" fill="currentColor" font-size="12">① CSV / Parquet 저장</text>
+      <text x="428" y="55" fill="currentColor" opacity=".6" font-size="10.5">전속도 · ML 학습용</text>
+
+      <path d="M338,156 C370,156 380,100 412,100" fill="none" stroke="currentColor" opacity=".45" marker-end="url(#a1)"/>
+      <rect x="418" y="78" width="182" height="44" rx="6" fill="#2f6b45" fill-opacity=".14" stroke="#2f6b45" stroke-opacity=".45"/>
+      <text x="428" y="97" fill="currentColor" font-size="12">② 룰 모니터 6종</text>
+      <text x="428" y="113" fill="currentColor" opacity=".6" font-size="10.5">이상 감지 · 경보</text>
+
+      <path d="M338,156 C370,156 380,158 412,158" fill="none" stroke="currentColor" opacity=".45" marker-end="url(#a1)"/>
+      <rect x="418" y="136" width="182" height="44" rx="6" fill="#b4491f" fill-opacity=".13" stroke="#b4491f" stroke-opacity=".45"/>
+      <text x="428" y="155" fill="currentColor" font-size="12">③ 예측 엔진 (2초 앞)</text>
+      <text x="428" y="171" fill="currentColor" opacity=".6" font-size="10.5">선형회귀 · 106계수</text>
+
+      <path d="M338,156 C370,156 380,216 412,216" fill="none" stroke="currentColor" opacity=".45" marker-end="url(#a1)"/>
+      <rect x="418" y="194" width="182" height="44" rx="6" fill="currentColor" fill-opacity=".06" stroke="currentColor" stroke-opacity=".25"/>
+      <text x="428" y="213" fill="currentColor" font-size="12">④ 터미널 화면</text>
+      <text x="428" y="229" fill="currentColor" opacity=".6" font-size="10.5">실시간 상태 표시</text>
+    </g>
+
+    <!-- 출력 -->
+    <path d="M604,42 C640,42 650,112 686,112" fill="none" stroke="currentColor" opacity=".4"/>
+    <path d="M604,100 C640,100 650,112 686,112" fill="none" stroke="currentColor" opacity=".4" marker-end="url(#a1)"/>
+    <path d="M604,158 C640,158 650,112 686,112" fill="none" stroke="currentColor" opacity=".4"/>
+    <rect x="692" y="88" width="130" height="48" rx="6" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".3"/>
+    <text x="757" y="108" text-anchor="middle" fill="currentColor" font-weight="bold" font-size="12">InfluxDB</text>
+    <text x="757" y="124" text-anchor="middle" fill="currentColor" opacity=".6" font-size="10.5">10Hz 쓰로틀</text>
+
+    <line x1="757" y1="140" x2="757" y2="176" stroke="currentColor" marker-end="url(#a1)" opacity=".5"/>
+    <rect x="692" y="180" width="130" height="42" rx="6" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".3"/>
+    <text x="757" y="206" text-anchor="middle" fill="currentColor" font-weight="bold" font-size="12">Grafana</text>
+
+    <!-- FC 회신 -->
+    <path d="M418,262 C300,262 200,262 62,262 L62,190" fill="none" stroke="#a33131" stroke-width="1.6"
+          stroke-dasharray="6 4" marker-end="url(#a1)" opacity=".75"/>
+    <rect x="418" y="248" width="182" height="30" rx="6" fill="#a33131" fill-opacity=".12" stroke="#a33131" stroke-opacity=".45"/>
+    <text x="428" y="268" fill="currentColor" font-size="11.5">FC 회신 (0x47 0x53 0x10)</text>
+    <text x="252" y="292" font-size="10.5" fill="#a33131">룰 판정만 · 예측은 회신 안 함 (shadow mode)</text>
+  </g>
+</svg>
+<figcaption>FC → 수신·파싱 → 콜백 팬아웃 4갈래 → InfluxDB/Grafana. 붉은 점선은 FC로 되돌아가는 에러 회신.</figcaption>
+</figure>
+
+<div class="lead">
+<strong>핵심 성격 두 가지.</strong><br>
+① <strong>수집과 감지가 독립</strong> — InfluxDB 서버가 죽어도 UART 수신과 CSV 저장은 계속됩니다.<br>
+② <strong>FC로 되돌려 보내는 경로가 있습니다</strong> — 그래서 이름이 <code>failsafe</code>입니다.
+단, <strong>예측 모델 출력은 FC로 보내지 않습니다</strong>(7장).
+</div>
+
+<!-- ══════════ 2 ══════════ -->
+<h2 id="p2"><span class="n">2</span>패킷 수신</h2>
+
+<p>FC는 20바이트 고정 길이 메시지를 연속으로 보냅니다.</p>
+
+<figure>
+<svg viewBox="0 0 900 130" role="img" aria-label="20바이트 메시지 구조">
+  <g font-family="Consolas,monospace" font-size="11">
+    <rect x="20" y="34" width="70" height="34" rx="4" fill="#1f5c7a" fill-opacity=".2" stroke="#1f5c7a" stroke-opacity=".5"/>
+    <text x="55" y="55" text-anchor="middle" fill="currentColor">0x46 0x43</text>
+    <rect x="90" y="34" width="66" height="34" rx="4" fill="#b4491f" fill-opacity=".2" stroke="#b4491f" stroke-opacity=".5"/>
+    <text x="123" y="55" text-anchor="middle" fill="currentColor">msg_id</text>
+    <rect x="156" y="34" width="620" height="34" rx="4" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="466" y="55" text-anchor="middle" fill="currentColor">payload 16 B  (byte 3 ~ 18)</text>
+    <rect x="776" y="34" width="100" height="34" rx="4" fill="#2f6b45" fill-opacity=".2" stroke="#2f6b45" stroke-opacity=".5"/>
+    <text x="826" y="55" text-anchor="middle" fill="currentColor">XOR chk</text>
+  </g>
+  <g font-size="10.5" fill="currentColor" opacity=".6">
+    <text x="55" y="86" text-anchor="middle">sync 'F' 'C'</text>
+    <text x="123" y="86" text-anchor="middle">0x10~0x17</text>
+    <text x="466" y="86" text-anchor="middle">필드는 메시지마다 다르다 (3장)</text>
+    <text x="826" y="86" text-anchor="middle">byte 19</text>
+  </g>
+  <text x="20" y="112" font-size="11.5" fill="currentColor" opacity=".7">
+    byte 0     1        2                                                              19
+  </text>
+</svg>
+<figcaption>20바이트 메시지 1건. 8종(<code>0x10</code>~<code>0x17</code>)이 한 주기에 순차로 도착한다.</figcaption>
+</figure>
+
+<h3>수신 루프가 하는 일</h3>
+<ol class="steps">
+<li><b>UART에서 읽어 원형 버퍼에 넣는다</b>
+<code>utils/circular_buffer.py</code> · 기본 8192 B. 읽기와 파싱을 분리해 데이터 유실을 막습니다.</li>
+<li><b>동기 바이트를 찾는다</b>
+<code>0x46 0x43</code>(<code>'F' 'C'</code>)를 찾습니다. 쓰레기 바이트가 섞여도 다음 동기 지점부터 복구합니다.</li>
+<li><b>체크섬을 검사한다</b>
+XOR 방식, byte 19. 실패하면 <strong>그 메시지만 버리고</strong> 다음으로 넘어갑니다.</li>
+<li><b>메시지 ID로 파서를 고른다</b>
+바이트 위치가 아니라 <code>msg_id</code> 값으로 분기합니다. 스트림이 한 칸 밀려도 엉뚱한 필드가 오염되지 않습니다.</li>
+<li><b>공유 객체를 갱신하고 콜백을 호출한다</b>
+<code>FCTelemetryData</code> 하나를 계속 갱신합니다. 갱신 후 등록된 콜백들에 <code>(telemetry, message_id)</code>를 넘깁니다.</li>
+</ol>
+
+<div class="note warn">
+<span class="lbl">알아둘 성질 — dense-but-stale</span>
+공유 객체는 <strong>마지막 값을 계속 들고 있습니다.</strong> 예를 들어 <code>0x10</code>이 도착한 순간
+<code>voltage</code>(<code>0x15</code>)는 이전 주기의 값입니다. "값이 있다"가 "지금 갱신됐다"를 뜻하지 않습니다.<br><br>
+이 성질 때문에 <strong>예측 엔진은 <code>0x14</code>에서 스냅샷을 뜹니다</strong>(6장). 그리고
+<strong>동결 감지는 메시지별로 나눠 판정합니다</strong>(5장) — 미수신을 "값이 안 변했다"로 오판하지 않기 위해서입니다.
+</div>
+
+<!-- ══════════ 3 ══════════ -->
+<h2 id="p3"><span class="n">3</span>파싱</h2>
+
+<p>파서는 <code>config/field_definitions.py</code>의 표를 그대로 따릅니다. 필드마다
+<strong>바이트 위치 · 자료형 · 스케일 · 단위</strong>가 선언돼 있고, 파서는 그 표만 보고 값을 뽑습니다.</p>
+
+<div class="tw"><table>
+<tr><th>메시지</th><th>필드</th><th>단위 / 스케일</th></tr>
+<tr><td><code>0x10</code> AHRS</td><td><code>roll</code> <code>pitch</code> <code>yaw</code> <code>altitude</code> <code>target_roll</code> <code>target_pitch</code> <code>target_yaw</code> <code>target_alt</code></td><td>deg ×0.01 / m ×0.1</td></tr>
+<tr><td><code>0x11</code> GPS1</td><td><code>latitude</code> <code>longitude</code> <code>gps_north_dist</code> <code>gps_east_dist</code> <code>gps_down_dist</code> <code>gps_num_sv</code></td><td>deg ×1e-7 / m ×0.01</td></tr>
+<tr><td><code>0x12</code> MOTION</td><td><code>roll_rate</code> <code>pitch_rate</code> <code>yaw_rate</code> <code>acc_x</code> <code>acc_y</code> <code>acc_z</code></td><td>deg/s ×0.01 / <strong>g</strong> ×0.01</td></tr>
+<tr><td><code>0x13</code> GPS2</td><td><code>gps_north_speed</code> <code>gps_east_speed</code> <code>gps_down_speed</code> <code>gyro_x/y/z</code></td><td>m/s ×0.01 / deg/s ×0.01</td></tr>
+<tr><td><code>0x14</code> AHRS2</td><td><code>target_x</code> <code>target_y</code> <code>target_z</code></td><td>m ×0.01</td></tr>
+<tr><td><code>0x15</code> BATTERY</td><td><code>voltage</code> <code>current</code> <code>soc</code> <code>temperature</code> <code>soh</code></td><td>V / A / % / ℃ ×0.01</td></tr>
+<tr><td><code>0x16</code> STATUS</td><td><code>gcs_status</code> <code>rc_status</code> <code>flight_mode</code></td><td>정수 (1 B씩)</td></tr>
+<tr><td><code>0x17</code> PWM</td><td><code>mot_1</code> ~ <code>mot_6</code></td><td>µs ×1.0</td></tr>
+</table></div>
+
+<div class="note bad">
+<span class="lbl">단위 함정 — 가속도</span>
+<code>acc_x/y/z</code>는 <strong>g 단위</strong>입니다(정지 시 <code>acc_z ≈ −1.0</code>).
+IMU 모니터의 임계값 <strong>3.0 g</strong>가 이 단위 기준입니다.<br><br>
+예측 모델은 시뮬레이션 데이터(<strong>m/s²</strong>)로 학습했기 때문에,
+예측 엔진 내부에서 <strong>× 9.80665</strong> 변환을 거칩니다. 이 변환이 없으면
+가속도 피처가 약 9.8배 작게 들어가 예측이 틀립니다.
+</div>
+
+<div class="note">
+<span class="lbl">고도 부호</span>
+<code>altitude</code>·<code>target_alt</code>·<code>gps_down_*</code>는 <strong>NED 기준</strong>입니다 —
+<strong>음수가 상승</strong>입니다. 고도 30 m는 <code>−30.0</code>입니다.
+</div>
+
+<!-- ══════════ 4 ══════════ -->
+<h2 id="p4"><span class="n">4</span>4갈래 분배</h2>
+
+<p>메시지 하나가 파싱될 때마다 아래 네 가지가 <strong>같은 스레드에서 순서대로</strong> 실행됩니다.</p>
+
+<div class="tw"><table>
+<tr><th>#</th><th>대상</th><th>주기</th><th>목적</th></tr>
+<tr><td>①</td><td><code>data_logger</code> → CSV / Parquet</td><td><strong>전속도</strong> (모든 메시지)</td><td>ML 학습용 원본 보존</td></tr>
+<tr><td>②</td><td><code>system_monitor</code> → 룰 6종</td><td>전속도</td><td>이상 감지 · 경보 · FC 회신</td></tr>
+<tr><td>③</td><td><code>forecast_engine</code></td><td><code>0x14</code>에서만 (= 100 Hz)</td><td>2초 앞 예측</td></tr>
+<tr><td>④</td><td><code>batch_writer</code> → InfluxDB</td><td><strong>10 Hz 쓰로틀</strong></td><td>Grafana 표시</td></tr>
+</table></div>
+
+<h3>왜 InfluxDB만 10 Hz로 줄였나</h3>
+<p>과거에 <strong>"데이터는 쌓이는데 값이 안 바뀌는"</strong> 문제가 있었습니다. 유입이 배출을 앞질러
+큐가 넘치고, 가장 오래된 데이터를 버리면서 서버에는 띄엄띄엄한 값만 도달했습니다.
+비동기 배치 쓰기로 바꾸고 전송을 10 Hz로 제한해 해결했습니다.</p>
+
+<p><strong>CSV 저장은 줄이지 않았습니다.</strong> 학습 데이터는 전속도가 필요하고, 로컬 디스크 쓰기는
+네트워크에 묶이지 않기 때문입니다. 두 경로가 독립이라 서버가 죽어도 저장은 계속됩니다.</p>
+
+<!-- ══════════ 5 ══════════ -->
+<h2 id="p5"><span class="n">5</span>룰 모니터 6종</h2>
+
+<div class="tw"><table>
+<tr><th>모니터</th><th>판정</th><th>임계</th><th>FC 회신</th></tr>
+<tr><td><code>gps_monitor</code></td><td>위성 수 부족</td><td>&lt; 6개 · 10회 연속</td><td><span class="y">함</span></td></tr>
+<tr><td><code>imu_monitor</code></td><td>가속도 크기 이상</td><td>&gt; 3.0 g · 5회 연속</td><td><span class="y">함</span></td></tr>
+<tr><td><code>battery_monitor</code></td><td>저전압 / 위험전압</td><td>79.2 V / 76.8 V</td><td><span class="y">함</span></td></tr>
+<tr><td><code>safety_monitor</code></td><td>지오펜스 · 경로 이탈 · 수평편차</td><td>설정값</td><td><span class="n">안 함</span> (경보만)</td></tr>
+<tr><td><strong><code>freeze_monitor</code></strong></td><td><strong>센서 스트림 동결</strong></td><td><strong>200 ms 무변화</strong></td><td>기본 <span class="n">안 함</span></td></tr>
+<tr><td><strong><code>observation_monitor</code></strong></td><td>RC 두절 · 모터 불균형</td><td>200 ms / 100 µs</td><td><span class="n">안 함</span> (표시 전용)</td></tr>
+</table></div>
+
+<h3>동결 감지 — 가장 효과가 큰 규칙</h3>
+
+<p>정상 비행에서는 센서 노이즈 때문에 값이 매 샘플 미세하게 바뀝니다. 여러 신호가
+<strong>소수점까지 완전히 동일한 채 200 ms 지속되면</strong> 센서가 먹통입니다.</p>
+
+<div class="tw"><table>
+<tr><th>고장</th><th class="num">기존 FC 검출</th><th class="num">이 규칙</th><th class="num">검출률</th><th class="num">정상 오탐</th></tr>
+<tr><td>GPS 상실</td><td class="num">1.00 s</td><td class="num"><span class="y">0.00 s</span></td><td class="num">3/3</td><td class="num">0/6</td></tr>
+<tr><td>센서 동결</td><td class="num">0.34 s</td><td class="num">0.20 s</td><td class="num">3/3</td><td class="num">0/6</td></tr>
+</table></div>
+
+<p><strong>GPS 상실에서 1초를 줄입니다.</strong> 고도 30 m에서 1초는 수십 m 표류에 해당합니다.
+시뮬레이션 비행 로그 19건을 재생해 측정한 값입니다.</p>
+
+<h4>감시 그룹은 바꾸면 안 됩니다</h4>
+<div class="tw"><table>
+<tr><th>그룹</th><th>필드</th><th>필요 메시지</th></tr>
+<tr><td>GPS</td><td><code>gps_north_dist</code> <code>gps_east_dist</code> <code>gps_north_speed</code> <code>gps_east_speed</code> <code>gps_down_speed</code></td><td><code>0x11</code>+<code>0x13</code></td></tr>
+<tr><td>IMU</td><td><code>acc_x/y/z</code> <code>gyro_x/y/z</code></td><td><code>0x12</code>+<code>0x13</code></td></tr>
+</table></div>
+
+<p>GPS 그룹에서 <strong>속도 3개를 빼면 정상 비행 6개 중 2개에서 오탐</strong>이 났습니다.
+순항 1.5 m/s에서 위치는 0.01 m 격자를 7 ms마다 넘는 반면, 속도는 매 샘플 흔들려
+판별력이 훨씬 큽니다. 두 그룹 모두 여러 메시지에 걸쳐 있어,
+<strong>필수 메시지가 모두 신선할 때(50 ms 내)만</strong> 판정합니다.</p>
+
+<h3>게이팅 — "언제 판정하지 않을지"가 더 중요합니다</h3>
+
+<figure>
+<svg viewBox="0 0 900 150" role="img" aria-label="게이팅 구간">
+  <text x="16" y="24" font-size="12.5" fill="currentColor" opacity=".65">비행 진행</text>
+  <rect x="16" y="36" width="170" height="34" rx="4" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".2"/>
+  <text x="101" y="58" font-size="12" text-anchor="middle" fill="currentColor" opacity=".65">지상 대기 (디스암)</text>
+  <rect x="190" y="36" width="130" height="34" rx="4" fill="#2f6b45" fill-opacity=".16" stroke="#2f6b45" stroke-opacity=".45"/>
+  <text x="255" y="58" font-size="12" text-anchor="middle" fill="currentColor">이륙·호버</text>
+  <rect x="324" y="36" width="330" height="34" rx="4" fill="#2f6b45" fill-opacity=".24" stroke="#2f6b45" stroke-opacity=".6"/>
+  <text x="489" y="58" font-size="12.5" text-anchor="middle" fill="currentColor" font-weight="bold">미션 순항</text>
+  <rect x="658" y="36" width="226" height="34" rx="4" fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".2"/>
+  <text x="771" y="58" font-size="12" text-anchor="middle" fill="currentColor" opacity=".65">착륙</text>
+
+  <line x1="190" y1="80" x2="654" y2="80" stroke="#2f6b45" stroke-width="2.5"/>
+  <text x="422" y="98" font-size="11.5" text-anchor="middle" fill="#2f6b45" font-weight="bold">동결 감지 게이트 — 아밍 + 이륙·미션</text>
+  <line x1="324" y1="108" x2="654" y2="108" stroke="#b4491f" stroke-width="2.5"/>
+  <text x="489" y="126" font-size="11.5" text-anchor="middle" fill="#b4491f" font-weight="bold">예측선 게이트 — 미션 순항만</text>
+  <text x="16" y="140" font-size="11" fill="currentColor" opacity=".55">게이트가 다른 이유: 예측 모델은 미션 구간만 학습했다 (6장)</text>
+</svg>
+<figcaption>게이팅 없이 동결 규칙을 적용하면 정상 비행 6개 중 5개에서 오탐이 났다.</figcaption>
+</figure>
+
+<p>오탐의 원인은 전부 <strong>지상 대기와 착륙 단계</strong>였습니다. 그 구간에는 기체가 실제로
+움직이지 않아 위치값이 양자화 격자 안에서 변하지 않습니다. 고장이 아니라 물리적 정상입니다.</p>
+
+<div class="tw"><table>
+<tr><th>게이트</th><th class="num">고장 검출</th><th class="num">정상 오탐</th></tr>
+<tr><td>아밍만</td><td class="num">10/13</td><td class="num">1/6</td></tr>
+<tr><td>아밍 + 미션만</td><td class="num">9/13</td><td class="num">0/6</td></tr>
+<tr><td><strong>아밍 + 이륙·미션</strong></td><td class="num"><strong>10/13</strong></td><td class="num"><strong>0/6</strong></td></tr>
+</table></div>
+
+<div class="note warn">
+<span class="lbl">확인 대기 중</span>
+게이트는 <code>flight_mode</code> 값에 의존합니다. 현재 코드는 시뮬레이션 데이터의 의미
+(0=비상·지상, 1=이륙·호버, 2=미션, 4=착륙)를 전제합니다. 실기 FC가 통신 정의서 의미
+(0=Manual, 1=Auto, 2=Guided, 3=RTL)로 보내면 <strong>게이트가 엉뚱한 구간을 엽니다.</strong><br><br>
+확인 방법: 호버링 중 Grafana의 <code>Flight Mode</code> 패널이 무엇을 표시하는지 봅니다.<br>
+수정 지점: <code>system_monitor.py</code>의 <code>FreezeMonitor(...)</code>,
+<code>main.py</code>의 <code>ForecastEngine(...)</code> — <code>allowed_flight_modes</code> 인자 두 개.<br><br>
+<code>flight_mode</code>가 아예 채워지지 않으면(항상 0) <strong>아밍만으로 게이팅</strong>하도록
+자동 전환됩니다. 규칙이 죽지는 않지만 착륙 중 오탐 위험이 남습니다.
+</div>
+
+<!-- ══════════ 6 ══════════ -->
+<h2 id="p6"><span class="n">6</span>예측 엔진</h2>
+
+<p><code>prediction/forecast_engine.py</code>. <strong>2초 후의 신호값을 예측</strong>해 Grafana에
+점선으로 그립니다.</p>
+
+<h3>모델</h3>
+<div class="tw"><table>
+<tr><th>항목</th><th>내용</th></tr>
+<tr><td>알고리즘</td><td><strong>선형 회귀</strong> (최소자승). 신경망 아님</td></tr>
+<tr><td>입력</td><td>21개 신호 × 5개 시점(현재·0.05·0.1·0.2·0.4초 전) + 절편 = <strong>106개 계수</strong></td></tr>
+<tr><td>출력</td><td><code>gps_north_dist</code> <code>gps_east_dist</code> <code>altitude</code> <code>pitch</code></td></tr>
+<tr><td>학습</td><td>정상 비행 4건의 미션 구간 24,932 샘플. <strong>고장 데이터 미사용</strong></td></tr>
+<tr><td>연산량</td><td>106 × 4 = 약 424회 곱셈 / 100 Hz → 무부담</td></tr>
+<tr><td>계수 파일</td><td><code>config/forecast_model.json</code> (11.9 KB) — 없으면 예측 자동 비활성</td></tr>
+</table></div>
+
+<h3>Grafana에 예측선이 그려지는 원리</h3>
+
+<figure>
+<svg viewBox="0 0 900 210" role="img" aria-label="미래 타임스탬프 기록">
+  <line x1="60" y1="150" x2="840" y2="150" stroke="currentColor" stroke-opacity=".3"/>
+  <line x1="560" y1="30" x2="560" y2="168" stroke="var(--accent2)" stroke-width="1.8" stroke-dasharray="4 3"/>
+  <text x="560" y="184" font-size="12" text-anchor="middle" fill="var(--accent2)" font-weight="bold">now</text>
+  <rect x="560" y="30" width="200" height="120" fill="var(--accent)" fill-opacity=".07"/>
+  <text x="660" y="184" font-size="11.5" text-anchor="middle" fill="var(--accent)">미래 (+2초)</text>
+
+  <path d="M70,132 C170,128 280,110 400,96 S520,80 560,76" fill="none" stroke="currentColor" stroke-width="2.4"/>
+  <text x="300" y="80" font-size="11.5" fill="currentColor">실측 — fc_telemetry</text>
+
+  <path d="M72,136 C172,132 282,113 402,99 S522,83 560,79 C610,74 680,66 756,58"
+        fill="none" stroke="#d1741f" stroke-width="2" stroke-dasharray="9 5"/>
+  <text x="640" y="44" font-size="11.5" fill="#d1741f" font-weight="bold">예측 — fc_forecast</text>
+
+  <circle cx="756" cy="58" r="4" fill="#d1741f"/>
+  <line x1="756" y1="64" x2="756" y2="150" stroke="#d1741f" stroke-dasharray="2 3" opacity=".6"/>
+  <text x="756" y="166" font-size="11" text-anchor="middle" fill="#d1741f">t+2s</text>
+
+  <text x="60" y="22" font-size="11.5" fill="currentColor" opacity=".7">
+    t 시점에 t+2초 값을 계산해서, 타임스탬프를 t+2초로 찍어 기록한다
+  </text>
+</svg>
+<figcaption>예측값을 <strong>미래 시각</strong>으로 기록하면 Grafana가 알아서 오른쪽으로 뻗은 선을 그린다.</figcaption>
+</figure>
+
+<div class="tw"><table>
+<tr><th>measurement</th><th>타임스탬프</th><th>필드</th></tr>
+<tr><td><code>fc_telemetry</code></td><td><code>t</code></td><td>실측 전체 + <code>error_*</code></td></tr>
+<tr><td><code>fc_forecast</code></td><td><strong><code>t + 2초</code></strong></td><td><code>pred_*</code> 4개</td></tr>
+<tr><td><code>fc_forecast_eval</code></td><td><code>t</code></td><td><code>resid_*</code> — 2초 전 예측과 현재 실측의 차이</td></tr>
+</table></div>
+
+<div class="note bad">
+<span class="lbl">두 조건이 모두 필요합니다</span>
+① 대시보드 시간 범위가 <code>"to": "now+10s"</code> — <code>"now"</code>면 예측점이 범위 밖입니다.<br>
+② 예측 패널 쿼리가 <code>range(start: v.timeRangeStart, <strong>stop: v.timeRangeStop</strong>)</code> —
+기존 패널들이 쓰는 <code>range(start: -2m)</code>는 stop이 암묵적으로 <code>now</code>라
+<strong>쿼리 단계에서 미래 데이터가 걸러집니다.</strong><br><br>
+제공된 <code>dashboards/fc_telemetry_live_with_forecast.json</code>에는 둘 다 반영돼 있습니다.
+</div>
+
+<h3>예측 정확도 (학습에 쓰지 않은 비행 기준)</h3>
+<div class="tw"><table>
+<tr><th>신호</th><th class="num">0.1초</th><th class="num">1초</th><th class="num">2초</th><th class="num">5초</th><th>판정</th></tr>
+<tr><td>위치 N/E</td><td class="num">0.08 m</td><td class="num">0.17 m</td><td class="num">0.49 m</td><td class="num">1.99 m</td><td><span class="y">5초까지 실용적</span></td></tr>
+<tr><td>고도</td><td class="num">0.21 m</td><td class="num">0.29 m</td><td class="num">0.12 m</td><td class="num">0.14 m</td><td><span class="y">안정</span></td></tr>
+<tr><td>기울기</td><td class="num">0.17°</td><td class="num">1.2°</td><td class="num">1.5°</td><td class="num">2.5°</td><td><span class="q">0.3초까지만</span></td></tr>
+<tr><td>각속도 · 모터</td><td colspan="4" class="num">지평과 무관하게 개선 없음</td><td><span class="n">예측 부적합</span></td></tr>
+</table></div>
+
+<div class="note warn">
+<span class="lbl">잔차로 자동 경보를 걸지 않습니다</span>
+"예측과 실측이 벌어지면 경보"를 시도했으나 <strong>실패했습니다.</strong> 오탐 0인 설정에서
+검출이 13건 중 1건에 불과했습니다. 정상 비행도 순간 잔차가 위치 3.2 m, 기울기 11.4°까지 튀어
+고장의 발산과 겹칩니다.<br><br>
+잔차 패널은 <strong>사람이 보는 참고 지표</strong>이고, 경보는 검증된 룰 모니터가 담당합니다.
+</div>
+
+<!-- ══════════ 7 ══════════ -->
+<h2 id="p7"><span class="n">7</span>FC 회신과 안전 규정</h2>
+
+<p><code>communication/error_sender.py</code>가 판정 결과를 FC로 되돌려 보냅니다.
+헤더 <code>0x47 0x53 0x10</code>, 20바이트 고정, 상태가 바뀔 때 3회 반복 전송.</p>
+
+<div class="note bad">
+<span class="lbl">지켜야 하는 규정</span>
+<strong>예측 모델 출력을 기존 에러 플래그에 실어 FC로 보내면 안 됩니다.</strong><br><br>
+룰 모니터가 이미 그 플래그 비트를 소유하고 있습니다. 두 생산자가 한 비트를 두고 다투면
+룰=정상/모델=이상일 때 <strong>플래핑</strong>이 발생하고, FC는 모델의 오탐 1비트를
+실제 하드웨어 고장과 구별할 수 없어 강제 페일세이프(RTL·착륙)에 들어갑니다.
+</div>
+
+<p>그래서 현재 설계는 이렇습니다.</p>
+
+<div class="tw"><table>
+<tr><th>출처</th><th>FC 회신</th><th>이유</th></tr>
+<tr><td>GPS · IMU · 배터리 룰</td><td><span class="y">함</span></td><td>기존 동작 유지</td></tr>
+<tr><td>동결 감지 (신규)</td><td>기본 <span class="n">OFF</span></td><td>shadow mode 우선. 검증 후 명시 활성화</td></tr>
+<tr><td>RC · 모터 관측 플래그</td><td><span class="n">안 함</span></td><td>설정에서 <code>enabled=False</code>인 항목. 표시 전용</td></tr>
+<tr><td>예측 모델</td><td><span class="n">안 함</span></td><td>위 규정</td></tr>
+</table></div>
+
+<p>동결 감지를 FC로 보내려면 <code>SystemMonitor(freeze_send_to_fc=True)</code>로 명시해야 합니다.
+그때도 <strong>기압계 플래그만</strong> 사용합니다 — IMU 플래그는 기존 모니터가 소유하고 있어
+비트를 공유하면 위 문제가 발생합니다.</p>
+
+<!-- ══════════ 8 ══════════ -->
+<h2 id="p8"><span class="n">8</span>Grafana 표시</h2>
+
+<div class="tw"><table>
+<tr><th>measurement</th><th>내용</th><th>패널</th></tr>
+<tr><td><code>fc_telemetry</code></td><td>실측 전체 + <code>error_*</code> 10개</td><td>기존 19개 패널</td></tr>
+<tr><td><code>fc_forecast</code></td><td>예측값 (미래 시각)</td><td>신규 위치·고도 예측선</td></tr>
+<tr><td><code>fc_forecast_eval</code></td><td>예측 잔차</td><td>신규 잔차 패널</td></tr>
+<tr><td><code>fc_alerts</code></td><td>안전 경보 이벤트 (상태 전이 시점만)</td><td>신규 동결 타임라인</td></tr>
+</table></div>
+
+<h3><code>error_*</code> 필드 — 기존 패널을 살린 부분</h3>
+<p>대시보드는 <code>error_gps_weak</code> 같은 필드를 쿼리하는데, 이 필드들은 원래
+<strong>테스트용 모의 데이터에만</strong> 있었습니다. 실운용에서는 빈 패널이었습니다.
+지금은 룰 모니터의 현재 판정을 그 이름으로 <code>fc_telemetry</code>에 함께 실어 보냅니다.</p>
+
+<p>총 10개 필드이며, <code>System Error History</code> 패널의 <code>/^error_/</code> 정규식이
+전부 잡습니다. 값은 <strong>정수 0/1</strong>입니다 — 기록 계층이 <code>bool</code>을
+건너뛰기 때문입니다.</p>
+
+<!-- ══════════ 9 ══════════ -->
+<h2 id="p9"><span class="n">9</span>스레드 구조</h2>
+
+<div class="tw"><table>
+<tr><th>스레드</th><th>하는 일</th><th>비고</th></tr>
+<tr><td><strong>수신</strong> (daemon)</td><td>UART 읽기 → 파싱 → <strong>4갈래 전부 여기서 실행</strong></td><td>가장 바쁨</td></tr>
+<tr><td>InfluxDB 유지 (daemon)</td><td>연결 상태 점검 · 재연결</td><td>—</td></tr>
+<tr><td>InfluxDB 클라이언트 내부</td><td>배치 버퍼링 · 재시도 · 플러시</td><td>라이브러리 소유</td></tr>
+<tr><td>데이터 로거 플러시 (daemon)</td><td>1초마다 CSV 디스크 반영</td><td>크래시 손실 최소화</td></tr>
+<tr><td>화면 (daemon)</td><td>터미널 상태 갱신</td><td>—</td></tr>
+<tr><td>메인</td><td>대기 · 종료 신호 처리</td><td>Ctrl+C</td></tr>
+</table></div>
+
+<div class="note warn">
+<span class="lbl">알아둘 점</span>
+룰 판정·예측·CSV 기록이 <strong>모두 수신 스레드에서 인라인으로</strong> 실행됩니다.
+현재는 연산이 가벼워 문제없습니다(선형 모델 424회 곱셈).<br><br>
+<strong>나중에 LSTM 같은 무거운 모델로 바꾸면 반드시 큐 + 워커 스레드로 분리해야 합니다.</strong>
+수신 스레드가 막히면 UART 버퍼가 넘쳐 데이터를 잃습니다.<br><br>
+FC 에러 전송도 수신 스레드에서 동기로 일어납니다. 상태 전이 시점에만(20 B×3) 발생하므로
+현재는 무해합니다.
+</div>
+
+<!-- ══════════ 10 ══════════ -->
+<h2 id="p10"><span class="n">10</span>Jetson 배포</h2>
+
+<div class="lead">
+<strong>폴더 복사만으로는 부족합니다.</strong> <code>scp</code>로 복사하는 경우
+<code>config.json</code>이 함께 따라가고 시리얼 설정이 이미 되어 있다면,
+남는 것은 <strong>의존성 설치 · 실행 위치 · 서비스 등록</strong> 세 가지입니다.
+</div>
+
+<h3>복사할 것 / 빼도 되는 것</h3>
+<div class="tw"><table>
+<tr><th>필수</th><th>빼도 됨</th></tr>
+<tr><td>
+<code>main.py</code> · <code>requirements.txt</code><br>
+<code>config/</code> <code>protocol/</code> <code>parsers/</code><br>
+<code>communication/</code> <code>utils/</code> <code>influx_writer/</code><br>
+<code>error_detection/</code> <code>monitoring/</code> <code>data_logger/</code><br>
+<code>prediction/</code> · <code>config.json</code>
+</td><td>
+<code>dashboards/</code> (Grafana에 임포트만 하면 됨)<br>
+<code>docs/</code> <code>tools/</code> <code>test/</code><br>
+<code>*.png</code> <code>*.xlsx</code> <code>__pycache__/</code><br>
+<code>logs/</code> <code>data/</code> (자동 생성됨)
+</td></tr>
+</table></div>
+
+<p><code>config/forecast_model.json</code>은 <strong>필수</strong>입니다. 없으면 예측이 조용히 비활성되고
+예측선이 안 나옵니다.</p>
+
+<h3>설치 절차 (scp 복사 기준)</h3>
+<pre><code># 1) 복사 — 불필요한 것 제외
+rsync -av --progress \
+  --exclude '__pycache__' --exclude '.omc' \
+  --exclude 'docs' --exclude 'tools' --exclude 'dashboards' \
+  --exclude '*.xlsx' --exclude '*.png' --exclude 'logs' --exclude 'data' \
+  failsafe/ jetson@&lt;IP&gt;:~/failsafe/
+
+# scp 만 쓸 경우 (제외 없이 전체, 23MB)
+#   scp -r failsafe/ jetson@&lt;IP&gt;:~/
+
+# 2) 반드시 폴더 안에서 작업 — 경로가 모두 실행 위치 기준 상대경로다
+cd ~/failsafe
+
+# 3) 의존성
+pip3 install -r requirements.txt
+#   pyarrow 가 실패하면: config.json 의 data_logging.format 을 "csv" 로
+
+# 4) 환경 점검  ← 조용히 실패하는 항목을 먼저 잡는다
+python3 deploy/preflight_check.py
+
+# 5) 동작 검증 (test/ 를 복사했다면)
+python3 test/test_freeze_and_forecast.py     # 48/48 기대
+
+# 6) 대화형 실행으로 먼저 확인
+python3 main.py                              # Ctrl+C 로 종료
+
+# 7) 서비스 등록 (부팅 시 자동 시작)
+sudo bash deploy/install_service.sh
+sudo systemctl start failsafe
+journalctl -u failsafe -f                    # 로그 실시간 확인</code></pre>
+
+<div class="note ok">
+<span class="lbl">4번 환경 점검이 핵심입니다</span>
+<code>deploy/preflight_check.py</code>가 9개 항목을 검사합니다 — 실행 위치, Python 버전,
+의존 패키지, <code>config.json</code>의 url·token·bucket, 예측 모델 계수 길이,
+시리얼 포트 존재·권한·점유, <code>logs/</code>·<code>data/</code> 쓰기 권한,
+프로젝트 모듈 15개 임포트, InfluxDB 도달성.<br><br>
+<strong>통과/경고/실패를 구분해 보여주고, 실패가 있으면 종료코드 1을 냅니다.</strong>
+"동작은 하지만 기능이 빠진" 상태를 실행 전에 잡는 것이 목적입니다.
+</div>
+
+<h3>systemd 서비스</h3>
+
+<p><code>deploy/install_service.sh</code>가 유닛 파일을 자동 생성합니다. 실행 경로와 사용자를
+직접 채워 넣지 않는 이유는, <strong><code>WorkingDirectory</code>를 잘못 넣는 것이
+이 배포에서 가장 흔한 실수</strong>이기 때문입니다 — 상대경로 때문에 그 값이 틀리면
+로그 파일 열기부터 실패합니다.</p>
+
+<div class="tw"><table>
+<tr><th>유닛 설정</th><th>이유</th></tr>
+<tr><td><code>WorkingDirectory</code></td><td><strong>필수.</strong> <code>logs/</code>·<code>data/</code>·<code>config.json</code>이 상대경로</td></tr>
+<tr><td><code>Group=dialout</code></td><td>시리얼 포트 접근. 서비스에는 즉시 반영됨(재로그인 불필요)</td></tr>
+<tr><td><code>python3 -u</code> + <code>PYTHONUNBUFFERED</code></td><td>출력 버퍼링 해제 — 없으면 <code>journalctl</code>에 로그가 몰려서 늦게 나옴</td></tr>
+<tr><td><code>KillSignal=SIGINT</code></td><td>Ctrl+C 와 같은 정상 종료 경로. CSV flush · Parquet 변환 · FC 에러 클리어가 수행됨</td></tr>
+<tr><td><code>Restart=always</code> + <code>StartLimitBurst=5</code></td><td>죽으면 5초 후 재시작. 단 설정 오류로 즉시 죽을 때 무한 재시작은 막음</td></tr>
+<tr><td><code>Wants=network-online</code> (Requires 아님)</td><td>네트워크가 없어도 수신·로컬저장은 정상 동작하므로</td></tr>
+</table></div>
+
+<div class="note warn">
+<span class="lbl">터미널 화면 모니터는 서비스에서 자동으로 꺼집니다</span>
+화면 모니터는 <strong>1초마다 <code>os.system('clear')</code>로 화면을 지우고 전체를 다시 출력</strong>합니다.
+서비스로 돌리면 TTY가 없어 <code>clear</code>는 무효인데, ANSI 색상 코드가 섞인 화면 전체가
+매초 <code>journald</code>로 흘러들어가 로그를 가득 채우고, 1초마다 셸 프로세스를 새로 띄우는
+낭비도 생깁니다.<br><br>
+그래서 <strong>TTY가 아니면 시작하지 않도록</strong> 했습니다. 상태는
+<code>journalctl -u failsafe -f</code>로 확인합니다.
+headless에서도 굳이 화면을 보려면 <code>FC_FORCE_DISPLAY=1</code>을 줍니다.
+</div>
+
+<h3>막힐 수 있는 지점</h3>
+
+<div class="tw"><table>
+<tr><th>증상</th><th>원인</th><th>조치</th></tr>
+<tr><td><code>pyarrow</code> 설치 실패</td><td>ARM 빌드가 오래 걸리거나 실패</td><td><code>config.json</code>의 <code>data_logging.format</code>을 <code>"csv"</code>로. Parquet 없이도 정상 동작 <strong>(가장 흔한 지점)</strong></td></tr>
+<tr><td><code>logs/...</code> 열기 실패</td><td>다른 위치에서 실행 / 서비스의 <code>WorkingDirectory</code> 오류</td><td><code>cd failsafe</code> 후 실행. 서비스는 <code>install_service.sh</code>가 자동 설정</td></tr>
+<tr><td>InfluxDB만 안 되고 나머지는 동작</td><td><code>config.json</code> 없음 또는 token 미설정 → 기본값으로 동작</td><td><strong>프로그램이 죽지 않아 놓치기 쉽다.</strong> <code>preflight_check.py</code>가 잡아준다</td></tr>
+<tr><td>예측선만 안 나옴</td><td>모델 파일 없음 / 미션 구간 아님 / 초기 0.4초 이력 대기</td><td>로그에 <code>예측 엔진 활성</code>이 찍히는지 확인</td></tr>
+<tr><td>동결 경보가 착륙 중 뜸</td><td><code>flight_mode</code> 미채움 또는 매핑 불일치</td><td>5장 게이팅 항목 참고</td></tr>
+<tr><td>서비스가 5초마다 재시작 반복</td><td>설정 오류로 즉시 종료</td><td><code>journalctl -u failsafe -n 50</code> 로 원인 확인. 2분에 5회 넘으면 자동 정지</td></tr>
+<tr><td><code>/dev/ttyTHS1</code> 권한 거부</td><td><code>dialout</code> 그룹 미포함</td><td><code>usermod -aG dialout</code> 후 재로그인 <span class="q">(기존에 구동했다면 이미 해결된 상태)</span></td></tr>
+<tr><td>포트가 사용 중</td><td>Jetson이 <code>ttyTHS1</code>을 시리얼 콘솔로 점유(<code>nvgetty</code>)</td><td><code>sudo systemctl disable --now nvgetty</code> 후 재부팅 <span class="q">(기존에 구동했다면 불필요)</span></td></tr>
+</table></div>
+
+<div class="note">
+<span class="lbl">참고 — UART를 두 곳에서 엽니다</span>
+수신기와 에러 전송기가 <strong>같은 포트를 각각 엽니다</strong>(읽기용·쓰기용).
+Linux에서 동작하지만 일반적인 구성은 아닙니다. 기존에 정상 동작했다면 그대로 두면 되고,
+전송이 간헐적으로 실패하면 이 지점을 먼저 의심하십시오.
+</div>
+
+<div class="note ok">
+<span class="lbl">환경 호환성 확인됨</span>
+전체 코드에 Python 3.9+ 전용 문법(<code>:=</code>, <code>dict |</code>, <code>list[str]</code>,
+<code>match</code>)이 <strong>없습니다.</strong> <code>dataclasses</code>를 쓰므로
+<strong>Python 3.7 이상</strong>이면 동작합니다 — JetPack 4/5 모두 해당합니다.<br>
+<code>logs/</code>는 <code>main()</code>이, <code>data/</code>는 데이터 로거가 자동 생성합니다.
+</div>
+
+<!-- ══════════ 11 ══════════ -->
+<h2 id="p11"><span class="n">11</span>현재 상태 요약</h2>
+
+<div class="tw"><table>
+<tr><th>기능</th><th>상태</th><th>비고</th></tr>
+<tr><td>패킷 수신 · 파싱 · 체크섬</td><td><span class="y">동작</span></td><td>검증 완료</td></tr>
+<tr><td>CSV / Parquet 저장</td><td><span class="y">동작</span></td><td>전속도</td></tr>
+<tr><td>InfluxDB 전송</td><td><span class="y">동작</span></td><td>서버 가동 필요</td></tr>
+<tr><td>GPS · IMU · 배터리 룰</td><td><span class="y">동작</span></td><td>FC 회신 포함</td></tr>
+<tr><td>동결 감지 (신규)</td><td><span class="y">동작</span></td><td>48/48 검증. FC 회신은 OFF</td></tr>
+<tr><td><code>error_*</code> 필드 (신규)</td><td><span class="y">동작</span></td><td>기존 대시보드 패널 복구</td></tr>
+<tr><td>예측선 (신규)</td><td><span class="y">동작</span></td><td>추가 FC 데이터 불필요</td></tr>
+<tr><td>지오펜스 · 경로 이탈</td><td><span class="q">설정 필요</span></td><td>시험장 좌표 입력 후 활성화</td></tr>
+<tr><td><code>flight_mode</code> 매핑</td><td><span class="q">확인 대기</span></td><td>게이팅 정확도에 영향</td></tr>
+<tr><td><code>target_x/y/z</code> 좌표계</td><td><span class="q">확인 대기</span></td><td>예측 정확도에 영향</td></tr>
+<tr><td>RC 두절 FC 회신</td><td><span class="n">비활성</span></td><td><code>rc_status</code> 채워지면 활성 가능</td></tr>
+<tr><td>잔차 기반 자동 경보</td><td><span class="n">채택 안 함</span></td><td>검증 실패 (6장)</td></tr>
+<tr><td>배터리·모터 열화 예측</td><td><span class="n">불가</span></td><td>ESC 전류·진동 신호가 없음</td></tr>
+</table></div>
+
+<footer>
+<p><strong>주요 파일</strong><br>
+<code>main.py</code> — 진입점 · 배선<br>
+<code>communication/receiver.py</code> — UART 수신 · 파싱 · 콜백 팬아웃<br>
+<code>config/field_definitions.py</code> — 프로토콜 필드 표 (바이트 위치 · 단위 · 스케일)<br>
+<code>error_detection/</code> — 룰 모니터 6종<br>
+<code>prediction/forecast_engine.py</code> — 예측 · 미래 타임스탬프 기록<br>
+<code>test/test_freeze_and_forecast.py</code> — 실비행 로그 재생 검증 (48/48)<br>
+<code>dashboards/fc_telemetry_live_with_forecast.json</code> — 예측 패널 포함 대시보드</p>
+<p>이 문서의 검출 지연·예측 오차·오탐률은 시뮬레이션 비행 로그 19건(정상 6 + 고장 13, 100 Hz)을
+규칙 엔진에 재생해 실측한 값입니다. 추정치가 아닙니다.
+다만 <strong>실비행 데이터로는 아직 검증되지 않았습니다.</strong></p>
+</footer>
+
+</div>
