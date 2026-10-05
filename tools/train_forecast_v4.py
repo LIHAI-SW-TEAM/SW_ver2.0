@@ -71,3 +71,49 @@ def feat(row, spec):
         v = math.radians(row[f])
         return math.sin(v) if fn == 'sin' else math.cos(v)
     return row[spec]
+
+
+def load_csv(path):
+    with open(path, encoding='utf-8-sig') as fh:
+        r = csv.DictReader(fh)
+        rows = []
+        for d in r:
+            rows.append({k: float(d[c]) if d[c] != '' else 0.0 for k, c in COL.items()})
+    return rows
+
+
+def load_hils(path):
+    """HILS CSV → 같은 필드명. HILS 는 gyro rad/s, Flight_Mode 2 = 미션(→ Auto 로 매핑)."""
+    m = {'roll': 'Roll', 'pitch': 'Pitch', 'yaw': 'Yaw', 'altitude': 'Altitude', 'target_yaw': 'Target_Yaw',
+         'target_alt': 'Target_Altitude', 'gps_north_dist': 'GPS_north_dist', 'gps_east_dist': 'GPS_east_dist',
+         'gps_down_dist': 'GPS_down_dist', 'roll_rate': 'Roll_rate', 'pitch_rate': 'Pitch_rate',
+         'yaw_rate': 'Yaw_rate', 'acc_x': 'acc_x', 'acc_y': 'acc_y', 'acc_z': 'acc_z',
+         'gps_north_speed': 'GPS_north_speed', 'gps_east_speed': 'GPS_east_speed',
+         'gps_down_speed': 'GPS_down_speed', 'target_x': 'Target_Position_X', 'target_y': 'Target_Position_Y',
+         'target_z': 'Target_Position_Z', 'gyro_x': 'gyro_x', 'gyro_y': 'gyro_y', 'gyro_z': 'gyro_z',
+         'mot_1': 'Motor1'}
+    rows = []
+    with open(path, newline='') as fh:
+        for d in csv.DictReader(fh):
+            row = {k: float(d[c]) for k, c in m.items()}
+            for g in ('gyro_x', 'gyro_y', 'gyro_z'):
+                row[g] = math.degrees(row[g])
+            row['flight_mode'] = AUTO if d['Flight_Mode'] == '2' else 0
+            rows.append(row)
+    return rows
+
+
+def design(rows, h):
+    """(X, Y, persist, idx) — 아밍·Auto 구간, t−40 … t 와 t+h 모두 Auto 인 표본."""
+    n = len(rows)
+    F = np.array([[feat(r, s) for s in FEATURES] for r in rows])
+    ok = np.array([r['flight_mode'] == AUTO and r['mot_1'] >= 1 for r in rows])
+    ml = max(LAGS)
+    idx = [t for t in range(ml, n - h) if ok[t - ml:t + 1].all() and ok[t + h]]
+    if not idx:
+        return None
+    idx = np.array(idx)
+    X = np.hstack([F[idx - L] for L in LAGS])
+    Y = np.array([[rows[t + h][k] for k in TARGETS] for t in idx])
+    P = np.array([[rows[t][k] for k in TARGETS] for t in idx])
+    return X, Y, P, idx
