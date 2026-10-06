@@ -238,3 +238,7 @@ def main():
     with open(a.report, 'w', encoding='utf-8') as fh:
         fh.write('\n'.join(report) + '\n')
     print(f"\n저장: {a.out} ({os.path.getsize(a.out) / 1024:.1f} KB) · 보고서 {a.report}")
+
+
+if __name__ == '__main__':
+    main()
