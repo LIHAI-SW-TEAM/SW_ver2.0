@@ -215,3 +215,48 @@ def detect_row(start_id, y0):
                   "RC(7)": 7, "Angle(8)": 8, "Pos(9)": 9}}}]})
     y += 9
     return P, y
+
+
+def forecast_row(start_id, y0):
+    ids = iter(range(start_id, start_id + 50))
+    P = [{"id": next(ids), "type": "row", "title": ROW_FORECAST, "collapsed": False, "panels": [],
+          "gridPos": {"h": 1, "w": 24, "x": 0, "y": y0}}]
+    y = y0 + 1
+    P.append(forecast_panel(next(ids), "위치 북(N) — 실측 vs 예측", "gps_north_dist", "lengthm", 0, y))
+    P.append(forecast_panel(next(ids), "위치 동(E) — 실측 vs 예측", "gps_east_dist", "lengthm", 12, y))
+    y += 8
+    P.append(forecast_panel(next(ids), "고도(NED, 상승=음수) — 실측 vs 예측", "altitude", "lengthm", 0, y))
+    P.append(forecast_panel(next(ids), "피치 — 실측 vs 예측", "pitch", "degree", 12, y))
+    y += 8
+    return P, y
+
+
+def fix_map(p):
+    """기존 지도: CARTO → OSM, 궤적 선 + 현재 위치."""
+    p = copy.deepcopy(p)
+    p["targets"] = [{"refId": "A", "datasource": DS, "query": R.q_track()},
+                    {"refId": "B", "datasource": DS, "query":
+                        R._base("fc_telemetry", "range(start: -30s)") +
+                        '  |> filter(fn: (r) => r["_field"] == "latitude" or r["_field"] == "longitude")\n'
+                        '  |> last()\n  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+                        '  |> filter(fn: (r) => r.latitude != 0.0 and r.longitude != 0.0)\n  |> group()\n'
+                        '  |> map(fn: (r) => ({_time: r._time, latitude: r.latitude, longitude: r.longitude}))'}]
+    p["maxDataPoints"] = 1500
+    p["description"] = ("드론 궤적(선, 1 s 간격) + 현재 위치(비행기). 배경 OpenStreetMap — 보는 PC 가 "
+                        "tile.openstreetmap.org 에 접속할 수 있어야 한다(폐쇄망은 내부 XYZ 타일 서버 필요).")
+    o = p["options"]
+    o["basemap"] = {"config": {}, "name": "OpenStreetMap", "type": "osm-standard"}
+    o["controls"].update({"showScale": True, "showMeasure": True})
+    o["layers"] = [
+        {"type": "route", "name": "궤적", "filterData": {"id": "byRefId", "options": "A"},
+         "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+         "config": {"arrow": 0, "style": {"color": {"fixed": "orange"}, "lineWidth": 2, "opacity": 0.9,
+                                          "size": {"fixed": 2, "min": 2, "max": 15}}}, "opacity": 0.9, "tooltip": True},
+        {"type": "markers", "name": "현재 위치", "filterData": {"id": "byRefId", "options": "B"},
+         "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+         "config": {"showLegend": False, "style": {"color": {"fixed": "dark-green"}, "opacity": 1,
+                                                   "size": {"fixed": 14, "min": 2, "max": 15},
+                                                   "symbol": {"fixed": "img/icons/marker/plane.svg", "mode": "fixed"}}},
+         "opacity": 1, "tooltip": True}]
+    o["view"] = {"allLayers": True, "id": "fit", "lat": 0, "lon": 0, "zoom": 17}
+    return p
