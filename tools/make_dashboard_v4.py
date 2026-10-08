@@ -119,3 +119,99 @@ def stat(pid, title, desc, x, y, w, query, mapping, steps, unit="none", no_value
     p = R._stat(pid, title, desc, x, y, query, mapping, steps, unit=unit, no_value=no_value, decimals=decimals)
     p["gridPos"]["w"] = w
     return p
+
+
+def detect_row(start_id, y0):
+    ids = iter(range(start_id, start_id + 100))
+    P = [{"id": next(ids), "type": "row", "title": ROW_DETECT, "collapsed": False, "panels": [],
+          "gridPos": {"h": 1, "w": 24, "x": 0, "y": y0}}]
+    y = y0 + 1
+    vm = R._vm
+    P.append(stat(next(ids), "🚦 FC 자동 송신",
+                  "error_fc_send_disabled — 1 = 자동 송신 차단(기본). 켜기: config.json error_reporting.send_to_fc"
+                  " + auto_send.<판정>. 수동 송신은 tools/fc_error.py", 0, y, 4,
+                  R.q_last("error_fc_send_disabled"), vm({0: ("송신 켜짐", "orange"), 1: ("차단 (감지만)", "blue")}),
+                  [{"color": "blue", "value": None}]))
+    P.append(stat(next(ids), "🧊 가속도 끊김", "가속도 3축이 0.2 s 이상 같은 값(0 포함) — IMU Byte5. field=error_acc_dropout",
+                  4, y, 4, R.q_last("error_acc_dropout"), vm({0: ("정상", "green"), 1: ("끊김", "red")}),
+                  [{"color": "green", "value": None}, {"color": "red", "value": 1}]))
+    P.append(stat(next(ids), "〰️ IMU 진동", "|acc| 0.5 s 표준편차 > 2.5 m/s² 가 0.2 s (Auto 구간) — IMU Byte5. "
+                  "field=error_vibration", 8, y, 4, R.q_last("error_vibration"),
+                  vm({0: ("정상", "green"), 1: ("진동", "red")}), [{"color": "green", "value": None},
+                                                               {"color": "red", "value": 1}]))
+    soc_q = (R._base("fc_telemetry", "range(start: -10s)") +
+             '  |> filter(fn: (r) => r["_field"] == "error_soc_low" or r["_field"] == "error_soc_critical" or '
+             'r["_field"] == "error_soc_drop")\n  |> last()\n  |> group()\n'
+             '  |> reduce(identity: {v: 0.0}, fn: (r, accumulator) => ({v: accumulator.v + '
+             '(if r._field == "error_soc_low" then float(v: r._value) else float(v: r._value) * 2.0)}))\n'
+             '  |> map(fn: (r) => ({_value: if r.v >= 2.0 then 2.0 else r.v}))')
+    P.append(stat(next(ids), "🔋 SOC 판정", "SOC < 20 % 1 s = 저하, < 15 % 1 s 또는 5 s 내 20 %p 급락 = 위험 — Bat Byte3",
+                  12, y, 4, soc_q, vm({0: ("정상", "green"), 1: ("저하 (<20%)", "orange"), 2: ("위험", "red")}),
+                  [{"color": "green", "value": None}, {"color": "orange", "value": 1}, {"color": "red", "value": 2}]))
+    P.append(stat(next(ids), "🔮 예측 유효", "forecast_valid — 1 = Auto 비행 중 예측선 표시, 0 = 예측 안 함",
+                  16, y, 4, R.q_last("forecast_valid"), vm({0: ("예측 안 함", "text"), 1: ("예측 중", "blue")}),
+                  [{"color": "text", "value": None}, {"color": "blue", "value": 1}]))
+    P.append(stat(next(ids), "📨 FC 송신 대기", "아직 FC 로 못 보낸 패킷 수(정상 패킷 100 ms 대기 · 포트 끊김 재전송). "
+                  "계속 0 이 아니면 UART 확인. field=fc_tx_pending", 20, y, 4, R.q_last("fc_tx_pending"),
+                  vm({0: ("없음", "green")}), [{"color": "green", "value": None}, {"color": "orange", "value": 1}],
+                  decimals=0))
+    y += 5
+    P.append(ts_panel(next(ids), "IMU 진동 — |acc| 0.5 s 표준편차 [m/s²]",
+                      "빨간 선 = 기준 2.5 m/s². 정상 비행(Auto) 최대 약 2.3(합성) · 1.1(HILS 실측).",
+                      0, y, 8, 8, [{"refId": "A", "query": q_fields('fc_telemetry', ['vib_acc_sd'], '200ms', 'max')}],
+                      "accMS2", [ov('vib_acc_sd', [{"id": "displayName", "value": "진동 표준편차"}])],
+                      {"mode": "absolute", "steps": [{"color": "transparent", "value": None},
+                                                     {"color": "red", "value": 2.5}]}, "line"))
+    P.append(ts_panel(next(ids), "SOC [%]", "주황 = 20 % 저하, 빨강 = 15 % 위험(FC 와 같은 기준).",
+                      8, y, 8, 8, [{"refId": "A", "query": q_fields('fc_telemetry', ['soc'], '1s')}], "percent",
+                      [ov('soc', [{"id": "displayName", "value": "SOC"}])],
+                      {"mode": "absolute", "steps": [{"color": "red", "value": None}, {"color": "orange", "value": 15},
+                                                     {"color": "transparent", "value": 20}]}, "line+area"))
+    st_q = q_fields('fc_telemetry', ['error_acc_dropout', 'error_vibration', 'error_sensor_freeze',
+                                     'error_soc_critical', 'error_route_deviation', 'error_gps_weak'], '500ms', 'max')
+    names = {'error_acc_dropout': '가속도 끊김', 'error_vibration': 'IMU 진동', 'error_sensor_freeze': '센서 동결',
+             'error_soc_critical': 'SOC 위험', 'error_route_deviation': '경로 이탈', 'error_gps_weak': 'GPS 위성'}
+    P.append({"id": next(ids), "type": "state-timeline", "title": "감지 이력 (판정 상태)",
+              "description": "판정이 켜져 있던 구간(빨강). FC 로 보냈는지는 오른쪽 'FC 송신 이력'.",
+              "datasource": DS, "pluginVersion": PV, "maxDataPoints": 600,
+              "gridPos": {"h": 8, "w": 8, "x": 16, "y": y},
+              "targets": [{"refId": "A", "datasource": DS, "query": st_q}],
+              "fieldConfig": {"defaults": {"color": {"mode": "thresholds"},
+                                           "custom": {"fillOpacity": 80, "lineWidth": 0,
+                                                      "hideFrom": {"legend": False, "tooltip": False, "viz": False}},
+                                           "mappings": vm({0: ("정상", "green"), 1: ("감지", "red")}),
+                                           "thresholds": {"mode": "absolute", "steps": [
+                                               {"color": "green", "value": None}, {"color": "red", "value": 1}]}},
+                              "overrides": [ov(k, [{"id": "displayName", "value": v}]) for k, v in names.items()]},
+              "options": {"mergeValues": True, "rowHeight": 0.85, "showValue": "never", "alignValue": "left",
+                          "legend": {"displayMode": "list", "placement": "bottom", "showLegend": False},
+                          "tooltip": {"mode": "single", "sort": "none"}}})
+    y += 8
+    tx_q = (base('fc_error_tx') +
+            '  |> filter(fn: (r) => r["_field"] =~ /^tx_/)\n'
+            '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+            '  |> group()\n  |> sort(columns: ["_time"], desc: true)\n  |> limit(n: 30)\n'
+            '  |> map(fn: (r) => ({_time: r._time, "종류": if r.kind == "error" then "에러" else if r.kind == "normal" '
+            'then "정상" else if r.kind == "clear" then "전체 해제" else r.kind, "판정": r.source,\n'
+            '      "Bat(3)": r.tx_bat, "GPS(4)": r.tx_gps, "IMU(5)": r.tx_imu, "Baro(6)": r.tx_baro, "RC(7)": r.tx_rc,'
+            ' "Angle(8)": r.tx_angle, "Pos(9)": r.tx_pos}))')
+    P.append({"id": next(ids), "type": "table", "title": "FC 송신 이력 (최근 30건)",
+              "description": "Jetson 이 FC 로 실제 보낸 패킷(각 3회 반복). 펄스 = '에러' 다음 100 ms 뒤 '정상'. "
+                             "판정: gps·imu·battery·sensor_freeze·vibration·route·manual(수동)·clear. measurement=fc_error_tx",
+              "datasource": DS, "pluginVersion": PV,
+              "gridPos": {"h": 9, "w": 24, "x": 0, "y": y},
+              "targets": [{"refId": "A", "datasource": DS, "query": tx_q}],
+              "fieldConfig": {"defaults": {"custom": {"align": "center", "cellOptions": {"type": "color-text"}},
+                                           "mappings": vm({0: ("·", "text"), 1: ("1", "red")}),
+                                           "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": None}]}},
+                              "overrides": [ov("_time", [{"id": "displayName", "value": "시각"},
+                                                         {"id": "unit", "value": "dateTimeAsIso"}]),
+                                            ov("종류", [{"id": "mappings", "value": vm({"에러": ("에러", "red"),
+                                                                                      "정상": ("정상", "green")})}])]},
+              "options": {"showHeader": True, "cellHeight": "sm", "footer": {"show": False}},
+              # Flux 결과의 열 순서가 보장되지 않아 표시 순서를 고정한다
+              "transformations": [{"id": "organize", "options": {"indexByName": {
+                  "_time": 0, "종류": 1, "판정": 2, "Bat(3)": 3, "GPS(4)": 4, "IMU(5)": 5, "Baro(6)": 6,
+                  "RC(7)": 7, "Angle(8)": 8, "Pos(9)": 9}}}]})
+    y += 9
+    return P, y
