@@ -260,3 +260,74 @@ def fix_map(p):
          "opacity": 1, "tooltip": True}]
     o["view"] = {"allLayers": True, "id": "fit", "lat": 0, "lon": 0, "zoom": 17}
     return p
+
+
+def fix_flight_mode(p):
+    p = copy.deepcopy(p)
+    d = p["fieldConfig"]["defaults"]
+    d["mappings"] = R._vm({0: ("Manual", "blue"), 1: ("Auto", "green"), 2: ("Emergency", "red")})
+    d["thresholds"] = {"mode": "absolute", "steps": [{"color": "blue", "value": None}, {"color": "green", "value": 1},
+                                                     {"color": "red", "value": 2}]}
+    p["description"] = "0x16 Byte5 — 0 Manual · 1 Auto(미션) · 2 Emergency(FC 가 이상 감지 → 그 자리 착륙)"
+    return p
+
+
+def build(dash):
+    d = copy.deepcopy(dash)
+    panels = []
+    changed = []
+    for p in d["panels"]:
+        t = p.get("title") or ""
+        if t in OLD_FORECAST_TITLES or R.is_route_panel(p) or t.startswith(ROW_DETECT) or t.startswith("🔮 예측선 v4") \
+                or (p.get("type") != "row" and t in ("IMU 진동 — |acc| 0.5 s 표준편차 [m/s²]", "SOC [%]",
+                                                     "감지 이력 (판정 상태)", "FC 송신 이력 (최근 30건)") ) \
+                or t in ("🚦 FC 자동 송신", "🧊 가속도 끊김", "〰️ IMU 진동", "🔋 SOC 판정", "🔮 예측 유효", "📨 FC 송신 대기") \
+                or t in ("위치 북(N) — 실측 vs 예측", "위치 동(E) — 실측 vs 예측", "고도(NED, 상승=음수) — 실측 vs 예측",
+                         "피치 — 실측 vs 예측"):
+            changed.append(f"제거/교체: {t}")
+            continue
+        if p.get("type") == "geomap" and t == "Drone Position & Flight Path":
+            p = fix_map(p); changed.append("지도 수정: Drone Position & Flight Path (OSM · 궤적 선)")
+        if t == "Flight Mode":
+            p = fix_flight_mode(p); changed.append("비행모드 표시: Manual/Auto/Emergency")
+        panels.append(p)
+    ids = R.collect_ids(panels)
+    nid = max(ids + [0]) + 1
+    y = R.bottom_y(panels)
+    fr, y = forecast_row(nid, y); nid += 20
+    dr, y = detect_row(nid, y); nid += 30
+    rr = R.build_panels(nid, y)
+    d["panels"] = panels + fr + dr + rr
+    d["time"] = {"from": "now-5m", "to": "now+10s"}             # 예측(미래 시각)이 보이도록
+    tags = d.get("tags") or []
+    for t in ("route-monitor", "failsafe-v4"):
+        if t not in tags:
+            tags.append(t)
+    d["tags"] = tags
+    return d, changed
+
+
+def main():
+    args = list(sys.argv[1:])
+    cfg = None
+    if '--config' in args:
+        i = args.index('--config'); cfg = args[i + 1]; del args[i:i + 2]
+    if not args:
+        sys.exit(__doc__)
+    src = args[0]
+    dst = args[1] if len(args) > 1 else os.path.join(os.path.dirname(HERE), 'dashboards', 'grafana_v4.json')
+    used = R.load_thresholds(cfg or os.path.join(os.path.dirname(HERE), 'config.json'))
+    dash = json.load(open(src, encoding='utf-8'))
+    out, changed = build(dash)
+    with open(dst, 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, indent=2); f.write('\n')
+    ids = R.collect_ids(out['panels'])
+    print(f"입력 {src} (uid={dash.get('uid')}, 패널 {len(dash['panels'])}) → 출력 {dst} (패널 {len(out['panels'])})")
+    print(f"경로 기준 {R.THRESHOLD_M:g} m / {R.TRIGGER_S:g} s ({'config' if used else '기본값'}) · "
+          f"id 중복 {'없음' if len(ids) == len(set(ids)) else '있음!'}")
+    for c in changed:
+        print("  ·", c)
+
+
+if __name__ == '__main__':
+    main()
