@@ -135,3 +135,40 @@ def replay(path, inject_east_m=0.0, side=1):
     info['alerts'] = {k: v for k, v in alerts.items()}
     info['tx'] = [(round(ts, 3), list(b)) for ts, b in sm.error_sender.serial_conn.frames]
     return os.path.basename(path), info
+
+
+def classify(info):
+    if info['mode2'] is None:
+        return 'NORMAL'
+    if info['acc0'] is not None:
+        return 'IMU_DROPOUT'
+    if info['soc_min'] < 15:
+        return 'BATTERY'
+    return 'IMU_NOISE'
+
+
+def pulses(tx):
+    """송신 프레임 → [(에러 시각, 에러 비트, 정상 시각)] 와 규칙 위반 목록."""
+    out, bad = [], []
+    i = 0
+    while i < len(tx):
+        grp = tx[i:i + 3]
+        if len(grp) < 3 or any(g[1] != grp[0][1] for g in grp):
+            bad.append(f"3회 반복 아님 @{tx[i][0]}"); i += 1; continue
+        bits = [k for k in range(3, 10) if grp[0][1][k] == 1]
+        if bits:
+            # 같은 펄스 창의 병합 재송신(비트 추가)을 건너뛰고 정상 묶음을 찾는다
+            j = i + 3
+            while j + 3 <= len(tx) and any(tx[j][1][k] for k in range(3, 10)):
+                j += 3
+            if j + 3 > len(tx):
+                bad.append(f"정상 패킷 없음 @{grp[0][0]}"); break
+            last_err = tx[j - 3][0]
+            dt = tx[j][0] - last_err
+            if not (0.09 <= dt <= 0.111):
+                bad.append(f"정상까지 {dt*1000:.0f} ms @{grp[0][0]}")
+            out.append((grp[0][0], bits, tx[j][0]))
+            i = j + 3
+        else:
+            i += 3
+    return out, bad
