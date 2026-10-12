@@ -61,3 +61,77 @@ class FakeSerial:
 
     def flush(self):
         pass
+
+
+def replay(path, inject_east_m=0.0, side=1):
+    """한 비행 재생 → 요약 dict (멀티프로세스용 최상위 함수).
+
+    inject_east_m > 0: Auto 진입 30 s 뒤 순항(속도 > 1 m/s) 중부터 위치를 **진행 방향의 수직(오른쪽)**으로
+    그만큼 밀어 경로 이탈을 합성한다. (고정 방향으로 밀면 그 구간 방향과 겹칠 때 이탈이 아니게 된다)
+    """
+    import logging
+    logging.disable(logging.CRITICAL)
+    from protocol.checksum import verify_checksum
+    from protocol.data_structures import FCTelemetryData
+    from parsers.universal_parser import UniversalParser
+    from error_detection.system_monitor import SystemMonitor
+    from config.system_config import ErrorReportingConfig, DetectionConfig, RouteMonitorConfig
+
+    er = ErrorReportingConfig(); er.send_to_fc = True          # 시험에서는 송신을 켜고 패킷을 검사한다
+    er.auto_send = {k: True for k in er.auto_send}
+    sm = SystemMonitor(error_config=er, detection_config=DetectionConfig(), route_config=RouteMonitorConfig())
+    clock = {'t': 0.0}
+    sm.error_sender.serial_conn = FakeSerial(clock)
+    alerts = defaultdict(list)
+    sm.set_alert_sink(lambda a: alerts[a['alert_type']].append((round(clock['t'], 2), a['active'])))
+    parser = UniversalParser()
+    tel = FCTelemetryData()
+    info = {'mode2': None, 'acc0': None, 'soc_min': 999.0, 'bad': 0, 'mission': None}
+    data = open(path, 'rb').read()
+    i, tick, zero_run = 0, -1, 0
+    while i + 20 <= len(data):
+        fr = data[i:i + 20]
+        if not (fr[0] == 0x46 and fr[1] == 0x43 and verify_checksum(fr)):
+            info['bad'] += 1; i += 1; continue
+        i += 20
+        mid = fr[2]
+        if mid == 0x10:
+            tick += 1
+        t = tick * 0.01
+        clock['t'] = t
+        if mid == 0x18:
+            sm.route_monitor.on_mission_frame(0x18, fr[3:19], now=t)
+            if sm.route_monitor.has_route and info['mission'] is None:
+                info['mission'] = len(sm.route_monitor.waypoints)
+            continue
+        for k, v in (parser.parse_message(mid, fr[3:19]) or {}).items():
+            setattr(tel, k, v)
+        if mid == 0x16 and tel.flight_mode == 1 and info.get('auto') is None:
+            info['auto'] = t
+        if inject_east_m and mid == 0x11 and info.get('auto') is not None and t >= info['auto'] + 30:
+            sp = math.hypot(tel.gps_north_speed, tel.gps_east_speed)
+            if 'inject_t' not in info and sp > 1.0:
+                info['inject_t'] = t
+            if sp > 0.3:
+                info['u'] = (tel.gps_north_speed / sp, tel.gps_east_speed / sp)
+            if 'inject_t' in info:
+                un, ue = info.get('u', (1.0, 0.0))
+                dn, de = -ue * inject_east_m * side, un * inject_east_m * side   # +1 오른쪽, −1 왼쪽
+                tel.latitude += math.degrees(dn / 6371000.0)
+                tel.longitude += math.degrees(de / (6371000.0 * math.cos(math.radians(tel.latitude))))
+        if mid == 0x16 and tel.flight_mode == 2 and info['mode2'] is None:
+            info['mode2'] = t
+        if mid == 0x12 and tel.mot_1 >= 1:
+            if tel.acc_x == 0 and tel.acc_y == 0 and tel.acc_z == 0:
+                zero_run += 1
+                if zero_run == 10 and info['acc0'] is None:
+                    info['acc0'] = round(t - 0.09, 2)
+            else:
+                zero_run = 0
+        if mid == 0x15 and tel.soc > 0:
+            info['soc_min'] = min(info['soc_min'], tel.soc)
+        sm.check_all_systems(tel, mid, now=t)
+    sm.error_sender.tick(clock['t'] + 1.0)
+    info['alerts'] = {k: v for k, v in alerts.items()}
+    info['tx'] = [(round(ts, 3), list(b)) for ts, b in sm.error_sender.serial_conn.frames]
+    return os.path.basename(path), info
