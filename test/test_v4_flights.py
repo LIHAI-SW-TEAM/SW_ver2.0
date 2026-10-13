@@ -172,3 +172,94 @@ def pulses(tx):
         else:
             i += 3
     return out, bad
+
+
+def main():
+    print("=" * 74)
+    print("v4 합성 비행 재생 — 프로토콜 · 감지 · FC 펄스 송신")
+    print("=" * 74)
+    logs = find_logs()
+    if logs is None:
+        print("  SKIP  비행 로그 없음 (FLIGHT_LOG_DIR)")
+        return 0
+    files = sorted(f for f in os.listdir(logs) if f.endswith('.bin'))
+    quick = '--quick' in sys.argv
+    if quick:
+        files = files[:12]
+    paths = [os.path.join(logs, f) for f in files]
+    try:
+        from multiprocessing import Pool
+        with Pool(min(8, os.cpu_count() or 2)) as pool:
+            res = dict(pool.map(replay, paths))
+    except Exception:
+        res = dict(map(replay, paths))
+
+    cats = {f: classify(r) for f, r in res.items()}
+    C = Counter(cats.values())
+    print(f"\n  비행 {len(res)}회 · 유형 {dict(C)}")
+    if not quick:
+        check("유형 판별이 안내(정상30·끊김20·노이즈20·배터리30)와 일치",
+              C == Counter({'NORMAL': 30, 'IMU_DROPOUT': 20, 'IMU_NOISE': 20, 'BATTERY': 30}), str(dict(C)))
+    check("체크섬 오류 0", sum(r['bad'] for r in res.values()) == 0)
+    check("0x18 미션 목록 완성(CRC) 전 비행", all(r['mission'] for r in res.values()),
+          f"{sum(1 for r in res.values() if r['mission'])}/{len(res)}")
+
+    def first_tx(r, byte):
+        p, _ = pulses(r['tx'])
+        xs = [e for e, bits, _ in p if byte in bits]
+        return xs[0] if xs else None
+
+    print("\n  [감지 · FC 송신]  (FC 비상 전환 = 0x16 Flight Mode 2 표시 시각)")
+    rows = defaultdict(list)
+    for f, r in res.items():
+        rows[cats[f]].append(r)
+    normal = rows.get('NORMAL', [])
+    check("정상 비행: FC 송신 0 (오경보 없음)", all(not r['tx'] for r in normal),
+          f"{sum(1 for r in normal if r['tx'])}/{len(normal)} 비행에서 송신")
+    check("정상 비행: 경로 이탈 경보 0", all('route_deviation' not in r['alerts'] for r in normal))
+    allp = []
+    for cat, byte, name in (('IMU_DROPOUT', 5, 'IMU'), ('IMU_NOISE', 5, 'IMU'), ('BATTERY', 3, 'Bat')):
+        rs = rows.get(cat, [])
+        if not rs:
+            continue
+        hit = [r for r in rs if first_tx(r, byte) is not None]
+        lead = [r['mode2'] - first_tx(r, byte) for r in hit]
+        med = sorted(lead)[len(lead) // 2] if lead else float('nan')
+        check(f"{cat}: {name} 비트(Byte{byte}) 송신 {len(hit)}/{len(rs)}", len(hit) == len(rs),
+              f"FC 비상 표시보다 중앙 {med:+.2f}s 먼저")
+        if cat == 'IMU_DROPOUT':
+            d = [first_tx(r, byte) - r['acc0'] for r in hit]
+            check("  가속도 끊김 → 송신 지연 0.3 s 이내 (FC 감지 0.35 s)", max(d) <= 0.3,
+                  f"중앙 {sorted(d)[len(d)//2]:.2f}s 최대 {max(d):.2f}s")
+    for r in res.values():
+        p, bad = pulses(r['tx'])
+        allp += bad
+    check("모든 펄스 = 에러 ×3 → 100 ms → 정상(전부 0) ×3", not allp, '; '.join(allp[:3]))
+    check("경로 이탈 오경보 0 (전 비행)", all('route_deviation' not in r['alerts'] for r in res.values()),
+          str([f for f, r in res.items() if 'route_deviation' in r['alerts']][:5]))
+
+    # 합성 경로 이탈 — 정상 비행 3개에 Auto 30 s 뒤 순항 중부터 진행 방향 수직 30 m · 12 m 이탈 주입
+    print("\n  [경로 이탈 → FC Position_Control_Error(Byte9)]  — 정상 비행에 위치 이탈 합성")
+    nf = [os.path.join(logs, f) for f, c in cats.items() if c == 'NORMAL'][:3]
+    for p in nf:
+        lat = {}
+        for side in (1, -1):
+            _, r = replay(p, inject_east_m=30.0, side=side)
+            ts = first_tx(r, 9)
+            lat[side] = (ts - r['inject_t']) if ts is not None else None
+        ok = [v for v in lat.values() if v is not None and 5.0 <= v <= 7.5]
+        check(f"  {os.path.basename(p)} 수직 30 m 이탈 → 5 s 지속 후 Byte9 펄스 (바깥쪽)", bool(ok),
+              f"오른쪽 {lat[1] if lat[1] is None else round(lat[1], 1)}s · 왼쪽 "
+              f"{lat[-1] if lat[-1] is None else round(lat[-1], 1)}s "
+              f"(안쪽은 코너에서 다음 구간과 가까워져 지속 타이머가 끊길 수 있음)")
+        _, r = replay(p, inject_east_m=12.0, side=1)
+        check(f"  {os.path.basename(p)} 수직 12 m (기준 20 m 미만) → 송신 없음", first_tx(r, 9) is None)
+
+    print("\n" + "=" * 74)
+    print(f"결과: {PASS}/{PASS + FAIL} PASS" + ("  — 전부 통과" if FAIL == 0 else f"  — {FAIL} 실패"))
+    print("=" * 74)
+    return 1 if FAIL else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
