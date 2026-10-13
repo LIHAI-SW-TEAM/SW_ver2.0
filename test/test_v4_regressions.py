@@ -49,3 +49,72 @@ class FakeSerial:
 
     def close(self):
         self.closed = True
+
+
+ALL = {k: True for k in ErrorSender.SOURCES} if hasattr(ErrorSender, 'SOURCES') else None
+
+print("=" * 74)
+print("v4 구현 검토 회귀 시험")
+print("=" * 74)
+
+# ── 1. 경로 이탈 — Manual(0) 에서는 판정 안 함
+print("\n[1] 경로 이탈 게이트 — Manual(0)")
+for mode, expect in ((0, False), (1, True)):
+    rm = RouteMonitor(trigger_s=5.0, allowed_flight_modes=(1,), settle_s=0.0)
+    rm.set_mission([{'lat': 37.0, 'lon': 127.0}, {'lat': 37.0, 'lon': 127.001}], mission_id=1)
+    t = FCTelemetryData()
+    t.mot_1, t.flight_mode, t.gps_num_sv = 1500, mode, 12
+    t.latitude, t.longitude = 37.0, 127.0                     # 홈 = 경로 시작점
+    rm.check(t, 0x11, now=0.0)
+    t.latitude = 37.0 + 30 / 111_320                          # 북쪽 30 m (경로는 동서 방향)
+    for i in range(1, 801):                                   # 8 s
+        rm.check(t, 0x11, now=i * 0.01)
+    name = 'Manual(0)' if mode == 0 else 'Auto(1)'
+    check(f"{name} 30 m 8 s → 경보 {'있음' if expect else '없음'}", bool(rm.active) == expect,
+          f"active={rm.active}")
+
+# ── 2. 송신 워커 — 텔레메트리 없이도 정상 패킷
+print("\n[2] 송신 워커")
+es = ErrorSender(send_enabled=True, auto_send={'imu': True})
+es.serial_conn = FakeSerial()
+es.start_worker(period_s=0.005)
+es.set_error(ErrorType.IMU_ERROR, True, source='imu')        # now=None → monotonic (운용과 같음)
+time.sleep(0.35)                                              # 이 동안 tick 호출 없음
+es.stop_worker()
+fr = es.serial_conn.frames
+check("에러 ×3 후 정상 ×3 (워커만으로)", len(fr) == 6 and fr[0][5] == 1 and fr[3][5] == 0,
+      f"{len(fr)} 프레임")
+
+# ── 3. 쓰기 실패 → 재연결
+print("\n[3] 쓰기 실패 시 재연결")
+es = ErrorSender(send_enabled=True, auto_send={'imu': True})
+es.serial_conn = failing = FakeSerial(fail=True)
+calls = []
+
+
+def fake_connect():
+    calls.append(1)
+    es.serial_conn = FakeSerial()
+    return True
+
+
+es.connect = fake_connect
+es.set_error(ErrorType.IMU_ERROR, True, source='imu', now=0.0)
+es.tick(0.0)                                                  # 쓰기 실패 → 포트 해제 → 같은 tick 다음 주기에 재연결
+check("실패한 포트를 닫음", getattr(failing, 'closed', False))
+es.tick(0.01)
+check("재연결 1회", len(calls) == 1 and es.serial_conn is not failing, f"connect {len(calls)}회")
+es.tick(0.6)                                                  # 재시도 간격 0.5 s 경과
+es.tick(0.75)
+fr = es.serial_conn.frames
+check("재연결 후 에러 → 정상 순서로 송신", len(fr) == 6 and fr[0][5] == 1 and fr[3][5] == 0,
+      f"{len(fr)} 프레임")
+
+# ── 3-1. 쓰기가 멈춰도 종료가 멈추지 않는다 (pyserial write_timeout 동작 모사)
+print("\n[3-1] 쓰기 정지 중 종료")
+
+
+class StuckSerial(FakeSerial):
+    def write(self, b):
+        time.sleep(ErrorSender.WRITE_TIMEOUT_S)
+        raise OSError("Write timeout")                         # serial.SerialTimeoutException 과 같은 효과
