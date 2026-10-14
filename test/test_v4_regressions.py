@@ -118,3 +118,60 @@ class StuckSerial(FakeSerial):
     def write(self, b):
         time.sleep(ErrorSender.WRITE_TIMEOUT_S)
         raise OSError("Write timeout")                         # serial.SerialTimeoutException 과 같은 효과
+
+
+es = ErrorSender(send_enabled=True, auto_send={'imu': True})
+es.serial_conn = StuckSerial()
+es.connect = lambda: False                                    # 재연결도 실패하는 상황
+es.start_worker(period_s=0.005)
+es.set_error(ErrorType.IMU_ERROR, True, source='imu')          # 워커 또는 이 호출이 write 에서 멈춘다
+t0 = time.monotonic()
+import threading                                               # noqa: E402
+th = threading.Thread(target=es.shutdown, daemon=True)
+th.start()
+th.join(5.0)
+check("shutdown 이 2 s 안에 끝남", not th.is_alive() and time.monotonic() - t0 < 2.0,
+      f"{time.monotonic() - t0:.1f}s")
+
+# ── 4. 가속도 동결 — 공백 리셋
+print("\n[4] 가속도 동결 공백 리셋")
+fm = FreezeMonitor(None, allowed_flight_modes=(1,))
+alerts = []
+fm.set_alert_sink(lambda p: alerts.append(p))
+t = FCTelemetryData()
+t.mot_1, t.flight_mode = 1500, 1
+t.acc_x, t.acc_y, t.acc_z = 0.1, 0.2, -9.8
+fm.check(t, 0x12, now=0.00)
+fm.check(t, 0x12, now=0.01)
+fm.check(t, 0x12, now=1.00)                                   # 0.99 s 공백 뒤 같은 값
+check("공백 뒤 첫 샘플로 경보 안 함", not alerts, f"{len(alerts)}건")
+for i in range(1, 30):                                        # 이후 0.29 s 연속 동일 → 경보
+    fm.check(t, 0x12, now=1.00 + i * 0.01)
+check("연속 0.2 s 이상 동일하면 경보", len(alerts) == 1, f"{len(alerts)}건")
+
+# ── 5. SOC 급락 — 공백 리셋
+print("\n[5] SOC 급락 공백 리셋")
+class _Null:
+    def set_error(self, *a, **k):
+        pass
+
+
+bm = BatteryMonitor(_Null())
+bm.check_battery_status(84.0, 10.0, 80.0, now=0.00)
+bm.check_battery_status(84.0, 10.0, 50.0, now=0.10)           # 100 ms 공백
+check("공백을 사이에 둔 80→50 % 로 급락 경보 안 함", not bm.drop_active)
+bm2 = BatteryMonitor(_Null())
+for i in range(300):                                          # 3 s 동안 80 → 50 % 연속
+    bm2.check_battery_status(84.0, 10.0, 80.0 - i * 0.1, now=i * 0.01)
+check("연속 관측 급락은 경보", bm2.drop_active)
+
+# ── 6. 단위
+print("\n[6] 필드 단위")
+units = {MESSAGE_FIELD_DEFINITIONS[0x12][f].unit for f in ('acc_x', 'acc_y', 'acc_z')}
+check("acc_x/y/z 단위 m/s²", units == {'m/s²'}, str(units))
+
+ok = sum(RESULTS)
+print("\n" + "=" * 74)
+print(f"결과: {ok}/{len(RESULTS)} PASS" + ("  — 전부 통과" if ok == len(RESULTS) else f"  ({len(RESULTS) - ok} FAIL)"))
+print("=" * 74)
+sys.exit(0 if ok == len(RESULTS) else 1)
