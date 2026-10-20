@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Failsafe v4 시나리오</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --ink:#1b1f24; --muted:#5d6670; --line:#e1e4e8;
+  --accent:#2f6fde; --accent-soft:#e8f0fd;
+  --ok:#1f8a4c; --ok-soft:#e5f5ec; --warn:#b26b00; --warn-soft:#fff3dc;
+  --bad:#c8322b; --bad-soft:#fde8e7; --gray-soft:#eef0f2;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#111418; --panel:#1a1e24; --ink:#e6e9ed; --muted:#9aa3ad; --line:#2c323a;
+    --accent:#6ea0ff; --accent-soft:#1d2a40; --ok:#4cc27e; --ok-soft:#15301f;
+    --warn:#f0b04a; --warn-soft:#352812; --bad:#ff6b63; --bad-soft:#3a1716; --gray-soft:#232830;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111418; --panel:#1a1e24; --ink:#e6e9ed; --muted:#9aa3ad; --line:#2c323a;
+  --accent:#6ea0ff; --accent-soft:#1d2a40; --ok:#4cc27e; --ok-soft:#15301f;
+  --warn:#f0b04a; --warn-soft:#352812; --bad:#ff6b63; --bad-soft:#3a1716; --gray-soft:#232830;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:1.6rem;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 20px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);
+  border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:18px;font-size:.9rem}
+.flow .n{background:var(--gray-soft);border-radius:8px;padding:4px 10px;font-weight:600}
+.flow .a{color:var(--muted)}
+.layout{display:grid;grid-template-columns:250px 1fr;gap:18px;align-items:start}
+@media (max-width:820px){.layout{grid-template-columns:1fr}}
+nav{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;position:sticky;top:12px}
+@media (max-width:820px){nav{position:static;display:flex;flex-wrap:wrap;gap:4px}}
+nav button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--ink);
+  padding:9px 10px;border-radius:8px;cursor:pointer;font:inherit;font-size:.92rem}
+@media (max-width:820px){nav button{width:auto}}
+@media (max-width:520px){.step{grid-template-columns:1fr;gap:4px}}
+nav button:hover{background:var(--gray-soft)}
+nav button[aria-selected="true"]{background:var(--accent-soft);color:var(--accent);font-weight:700}
+nav .num{display:inline-block;width:1.7em;color:var(--muted);font-variant-numeric:tabular-nums}
+main{min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:16px}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start}
+.head h2{margin:0;font-size:1.3rem}
+.head p{margin:6px 0 0;color:var(--muted)}
+.toggle{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;flex-shrink:0}
+.toggle button{border:0;background:none;color:var(--muted);padding:8px 12px;cursor:pointer;font:inherit;font-size:.86rem}
+.toggle button[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:600}
+.cond{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{font-size:.8rem;padding:3px 9px;border-radius:999px;background:var(--gray-soft);color:var(--muted)}
+.chip.on{background:var(--ok-soft);color:var(--ok)}
+.chip.off{background:var(--warn-soft);color:var(--warn)}
+.steps{list-style:none;margin:0;padding:0}
+.step{display:grid;grid-template-columns:86px 1fr;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
+.step:first-child{border-top:0;padding-top:4px}
+.t{font-family:var(--mono);font-size:.85rem;color:var(--accent);font-weight:700;padding-top:2px}
+.step > div{min-width:0}
+.step h3{margin:0 0 8px;font-size:1.02rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.box{border-radius:9px;padding:9px 12px;background:var(--gray-soft);font-size:.88rem}
+.box b{display:block;font-size:.74rem;letter-spacing:.04em;color:var(--muted);margin-bottom:3px;font-weight:700}
+.box.fc{background:var(--accent-soft)}
+.box.fc.sent{background:var(--bad-soft)}
+.box.fc.normal{background:var(--ok-soft)}
+.box.fc.blocked{background:var(--warn-soft)}
+.log{margin-top:8px;font-family:var(--mono);font-size:.78rem;color:var(--muted);background:var(--bg);
+  border:1px dashed var(--line);border-radius:7px;padding:6px 9px;overflow-x:auto;white-space:pre}
+.pkt{display:flex;gap:2px;margin-top:8px;overflow-x:auto;padding-bottom:2px}
+.pkt span{flex:0 0 auto;min-width:27px;text-align:center;font-family:var(--mono);font-size:.74rem;
+  padding:4px 0 2px;border-radius:4px;background:var(--panel);border:1px solid var(--line)}
+.pkt span small{display:block;font-size:.6rem;color:var(--muted)}
+.pkt span.h{background:var(--gray-soft)}
+.pkt span.e{background:var(--bad);color:#fff;border-color:var(--bad)}
+.pkt span.e small{color:#fff}
+.pkt span.c{background:var(--accent-soft)}
+.pktrow{margin-top:8px;font-size:.78rem;color:var(--muted)}
+.pktrow .pkt{margin-top:3px}
+.note{border-left:4px solid var(--warn);background:var(--warn-soft);padding:10px 14px;border-radius:0 8px 8px 0;font-size:.9rem;margin-top:14px}
+.note.info{border-color:var(--accent);background:var(--accent-soft)}
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+.tbl{overflow-x:auto}
+th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:.8rem}
+td code,p code,li code{font-family:var(--mono);font-size:.84em;background:var(--gray-soft);padding:1px 5px;border-radius:4px}
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.shots figure{margin:0}
+.shots img{width:100%;border-radius:8px;border:1px solid var(--line);display:block}
+.shots figcaption{font-size:.82rem;color:var(--muted);margin-top:5px}
+h2.sec{font-size:1.15rem;margin:0 0 12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Failsafe v4 — 시나리오별 동작</h1>
+  <p class="sub">FC 데이터 수신부터 감지, FC 송신, Grafana 표시까지 상황별로 따라가 본다. 오른쪽 위 스위치로 <b>자동 송신 꺼짐(기본)</b>과 <b>켜짐</b>을 바꿔 볼 수 있다.</p>
+
+  <div class="flow">
+    <span class="n">FC</span><span class="a">→ UART 20 B · 10 ms ·</span>
+    <span class="n">수신·파싱</span><span class="a">→</span>
+    <span class="n">감지 (GPS · IMU · 진동 · 배터리/SOC · 동결 · 경로)</span><span class="a">→</span>
+    <span class="n">FC 송신 (펄스)</span><span class="a">+</span>
+    <span class="n">InfluxDB → Grafana</span><span class="a">+</span>
+    <span class="n">CSV/Parquet</span>
+  </div>
+
+  <div class="layout">
+    <nav id="nav" role="tablist" aria-label="시나리오"></nav>
+    <main>
+      <section class="card" id="view" aria-live="polite"></section>
+
+      <section class="card">
+        <h2 class="sec">FC 송신 패킷 읽는 법</h2>
+        <div class="pkt" id="legendPkt"></div>
+        <p style="margin:10px 0 0;font-size:.9rem;color:var(--muted)">
+          Byte0~2 = <code>47 53 10</code>(헤더) · Byte3 Bat · 4 GPS · 5 IMU · 6 Baro · 7 RC · 8 Angle · 9 Position · Byte19 = Byte0~18 XOR.
+          같은 패킷을 3번 연속 보낸다. 펄스 = 에러 패킷 ×3 → (송신 성공 후) 100 ms → 정상 패킷 ×3.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2 class="sec">판정 → FC 비트 한눈에</h2>
+        <div class="tbl"><table>
+          <thead><tr><th>판정</th><th>조건</th><th>FC 비트</th><th>config 스위치</th></tr></thead>
+          <tbody>
+            <tr><td>GPS 위성</td><td>위성 수 &lt; 6 이 1.0 s</td><td>Byte4</td><td><code>auto_send.gps</code></td></tr>
+            <tr><td>GPS 동결</td><td>위치·속도 5값 0.2 s 동일 (아밍 + Auto/Emergency)</td><td>Byte4</td><td><code>auto_send.sensor_freeze</code></td></tr>
+            <tr><td>IMU 충격</td><td>|acc| &gt; 29.42 m/s² 가 0.05 s</td><td>Byte5</td><td><code>auto_send.imu</code></td></tr>
+            <tr><td>가속도 끊김 · IMU 동결</td><td>acc 3축 (또는 IMU 6값) 0.2 s 동일</td><td>Byte5</td><td><code>auto_send.sensor_freeze</code></td></tr>
+            <tr><td>IMU 진동</td><td>|acc| 0.5 s 표준편차 &gt; 2.5 가 0.2 s (Auto)</td><td>Byte5</td><td><code>auto_send.vibration</code></td></tr>
+            <tr><td>배터리</td><td>전압 &lt; 79.2 V 0.5 s · &lt; 76.8 V 0.3 s · SOC &lt; 20 % / &lt; 15 % 1 s · 5 s 내 20 %p 급락</td><td>Byte3</td><td><code>auto_send.battery</code></td></tr>
+            <tr><td>경로 이탈</td><td>Auto 중 경로까지 &gt; 20 m 가 5 s (해제 &lt; 15 m 2 s)</td><td>Byte9</td><td><code>auto_send.route</code></td></tr>
+          </tbody>
+        </table></div>
+        <div class="note info">자동 송신 = <code>error_reporting.send_to_fc: true</code> <b>그리고</b> 해당 <code>auto_send.&lt;판정&gt;: true</code>. 둘 중 하나라도 false 면 감지·로그·Grafana 만 동작한다. 수동 송신(<code>tools/fc_error.py</code>)은 스위치와 무관하다.</div>
+      </section>
+
+      <section class="card">
+        <h2 class="sec">실제 화면 (로컬 Grafana에서 합성 비행을 실시간 재생)</h2>
+        <div class="shots">
+          <figure><img src="grafana/1_v4_전체.png" alt="v4 대시보드 전체 화면" loading="lazy"><figcaption>전체 — 지도(OSM)·비행모드·예측</figcaption></figure>
+          <figure><img src="grafana/2_v4_비행중_판정.png" alt="비행 중 감지·경로 row" loading="lazy"><figcaption>Auto 비행 중 — 경로 판정 중 · 다음 WP 1 · 1.7 m</figcaption></figure>
+          <figure><img src="grafana/3_v4_가속도끊김_FC송신.png" alt="가속도 끊김 후 FC 송신 이력" loading="lazy"><figcaption>가속도 끊김 → FC 송신 이력에 에러·정상 행</figcaption></figure>
+        </div>
+        <p style="font-size:.82rem;color:var(--muted);margin:8px 0 0">이미지는 <code>docs/grafana/</code> 에 있다. 이 HTML 을 docs 폴더 안에서 열어야 보인다.</p>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+const LABELS = ['H1','H2','ID','Bat','GPS','IMU','Baro','RC','Ang','Pos','','','','','','','','','','CS'];
+function packet(bits){            // bits: 켜진 Byte 번호 배열
+  const b = new Array(20).fill(0); b[0]=0x47; b[1]=0x53; b[2]=0x10;
+  bits.forEach(i => b[i] = 1);
+  let c = 0; for (let i=0;i<19;i++) c ^= b[i]; b[19] = c;
+  return b;
+}
+function pktHTML(bits){
+  const b = packet(bits);
+  return '<div class="pkt" aria-label="패킷 '+b.map(x=>x.toString(16).padStart(2,'0')).join(' ')+'">' + b.map((x,i)=>{
+    const cls = i<3 ? 'h' : i===19 ? 'c' : (x ? 'e' : '');
+    return `<span class="${cls}">${x.toString(16).toUpperCase().padStart(2,'0')}<small>${LABELS[i]||i}</small></span>`;
+  }).join('') + '</div>';
+}
+function hex(bits){ return packet(bits).map(x=>x.toString(16).toUpperCase().padStart(2,'0')).join(' '); }
+
+/* fc: {type:'error'|'normal'|'none'|'manual', bits:[...], src:'route', on:'...', off:'...'} */
+const S = [
+{ id:'start', title:'시작 · 배포 전 점검',
+  desc:'Jetson 에서 main.py 를 실행했을 때. FC 는 아직 지상(디스암).',
+  cond:['FC 연결','Manual(0)','디스암'],
+  steps:[
+  { t:'실행 전', h:'배포 전 점검', data:'—', judge:'<code>python3 deploy/preflight_check.py</code> — 설정·예측 모델 v4·경로 설정·FC 송신 상태·보레이트·포트 점검',
+    fc:{type:'none', off:'점검 결과 [5-2] "자동 송신 차단" OK', on:'점검 결과 [5-2] "자동 송신 활성: [...]" WARN — FC 반응을 지상에서 확인했는지 묻는다'},
+    graf:'—', log:'[5-2] FC 에러 송신\n  WARN uart.baudrate=115200   10 ms × 8종 송신(16,000 B/s)에는 230400 이상 필요' },
+  { t:'0 s', h:'main.py 시작', data:'—', judge:'InfluxDB 연결 · CSV/Parquet 로거 · FC 송신 포트 · 송신 워커(10 ms) · 수동 명령 감시 시작',
+    fc:{type:'none', off:'시작 배너에 판정별 ○ 차단 표시 — 아무것도 자동 송신하지 않음', on:'배너에 켠 판정만 ● 송신 표시'},
+    graf:'FC 자동 송신 패널: 꺼짐이면 "차단", 일부만 켜면 "일부 송신"', log:'FC 텔레메트리 시스템 시작\n모든 시스템 시작 완료' },
+  { t:'+10 ms~', h:'텔레메트리 수신 시작', data:'0x10~0x17 8종 × 10 ms (0x14 에 자이로, 0x16 Byte5 = 0 Manual)', judge:'모든 판정은 아밍·비행모드 게이트가 닫혀 대기',
+    fc:{type:'none', off:'송신 없음', on:'송신 없음'},
+    graf:'비행모드 "Manual" · 지도에 현재 위치 마커 · 경로 판정 상태 "대기"', log:'' }
+  ]},
+{ id:'mission', title:'지상 대기 · 미션 수신',
+  desc:'FC 가 비행 전에 0x18 MISSION_WP 로 웨이포인트 목록을 보낸다(5 s 간격 반복).',
+  cond:['디스암','Manual(0)','0x18 수신'],
+  steps:[
+  { t:'0 s', h:'0x18 프레임 도착', data:'wp_index 0..n-1 · wp_count · lat/lon · mission_id · list_crc', judge:'같은 mission_id 의 모든 index 를 모은다',
+    fc:{type:'none', off:'—', on:'—'}, graf:'미션 수신 "수신 중"', log:'' },
+  { t:'+수십 ms', h:'목록 완성 · CRC 확인', data:'—', judge:'CRC-16/CCITT-FALSE 일치 → 경로 확정. 홈은 아밍 직후 첫 유효 GPS 위치',
+    fc:{type:'none', off:'—', on:'—'}, graf:'미션 수신 "준비됨" · 웨이포인트 수 표시 · 지도에 계획 경로(H, WP1…)', log:'경로 설정 [fc] mission_id=… · 웨이포인트 8개 · …' },
+  { t:'+5 s', h:'같은 목록 재수신', data:'같은 mission_id·CRC', judge:'무시 (경로 유지)',
+    fc:{type:'none', off:'—', on:'—'}, graf:'변화 없음', log:'' },
+  { t:'예외', h:'CRC 불일치 · 누락 · 비행 중 새 목록', data:'—', judge:'깨진 목록은 버리고 그동안 이전 경로로도 판정하지 않는다. 비행 중 새 목록은 디스암 후 적용',
+    fc:{type:'none', off:'—', on:'—'}, graf:'미션 수신 "수신 오류"', log:'비행 중 새 미션 수신(id=…, 8점) — 디스암 후 적용' }
+  ]},
+{ id:'normal', title:'정상 미션 비행',
+  desc:'아밍 → Auto(1) 로 이륙해 웨이포인트를 따라 비행. 이상 없음.',
+  cond:['아밍','Auto(1)','경로 준비됨'],
+  steps:[
+  { t:'0 s', h:'아밍', data:'mot_1 ≥ 1 · flight_mode 0 → 1', judge:'홈 위치 설정. 동결 감지 게이트 열림',
+    fc:{type:'none', off:'—', on:'—'}, graf:'비행모드 "Auto"', log:'경로 홈 설정: 37.xxxxxxx, 127.xxxxxxx' },
+  { t:'+2 s', h:'경로 판정 시작', data:'0x11 위경도', judge:'Auto 진입 후 2 s 유예가 끝나면 판정 시작',
+    fc:{type:'none', off:'—', on:'—'}, graf:'판정 상태 "판정 중" · 현재 구간 0 · 다음 WP 1 · 다음 WP 거리', log:'' },
+  { t:'계속', h:'예측선 표시', data:'0x10~0x14 · 0x17', judge:'예측 v4: 북/동 위치·고도·롤/피치 1 s·2 s 뒤와 95 % 범위 (표시용, 경보 없음)',
+    fc:{type:'none', off:'—', on:'—'}, graf:'예측 row: 실측선 + 1 s/2 s 예측선 + 2 s 범위 띠 · 예측 유효', log:'' },
+  { t:'계속', h:'감지 값 정상', data:'진동 표준편차 ≈ 0.4~0.7 · SOC 서서히 감소 · 편차 &lt; 2 m', judge:'모든 판정 정상',
+    fc:{type:'none', off:'송신 없음', on:'송신 없음 (펄스는 이상이 새로 생길 때만)'}, graf:'감지 이력 전부 초록 · 경로 정상 · FC 송신 이력 비어 있음', log:'' }
+  ]},
+{ id:'route', title:'경로 이탈 (Byte9)',
+  desc:'미션 비행 중 기체가 경로에서 30 m 벗어나 6 s 머문 뒤 돌아온다.',
+  cond:['아밍','Auto(1)','판정 중'], src:'route',
+  steps:[
+  { t:'0 s', h:'이탈 시작', data:'경로까지 거리 20 m 초과', judge:'20 m 초과 지속 시간 측정 시작 (아직 경보 아님)',
+    fc:{type:'none', off:'—', on:'—'}, graf:'경로 편차 그래프가 20 m 선 위로 · 현재 편차 숫자 빨강', log:'' },
+  { t:'+5.0 s', h:'경로 이탈 판정', data:'30 m 가 5 s 지속', judge:'경보 발생 (fc_alerts 기록)',
+    fc:{type:'error', bits:[9], off:'보내지 않음 — 감지 상태만 기록', on:'에러 패킷 ×3 (Position_Control_Error)'},
+    graf:'🚨 경로 이탈 · 경로 이탈 이력 빨강 · 감지 이력 "경로 이탈" 빨강 · (켜짐) FC 송신 이력 "에러 / route / Pos(9)=1"',
+    log:'[ALERT] 경로 이탈: 최단거리 30.0 m > 20 m …\nposition_control_error 발생 [route] — FC 펄스 송신',
+    logOff:'[ALERT] 경로 이탈: 최단거리 30.0 m > 20 m …\nposition_control_error 발생 [route] — FC 전송 차단 (send_to_fc=False, auto_send.route=False). 감지 상태만 기록합니다.' },
+  { t:'+5.1 s', h:'정상 패킷', data:'—', judge:'에러 송신 성공 100 ms 뒤',
+    fc:{type:'normal', bits:[], off:'—', on:'정상 패킷 ×3. 이탈이 계속돼도 다시 보내지 않는다'},
+    graf:'(켜짐) FC 송신 이력 "정상" 행', log:'' },
+  { t:'+6 s~', h:'복귀', data:'경로까지 15 m 미만이 2 s', judge:'경보 해제',
+    fc:{type:'none', off:'—', on:'해제는 보내지 않음 (펄스 방식)'}, graf:'✅ 경로 정상 · 다음 WP 갱신', log:'[ALERT-CLEARED] 경로 이탈 해제' }
+  ],
+  note:'Manual(0)·Emergency(2) 에서는 경로 판정을 하지 않는다. 회전 구간 안쪽으로 벗어나면 다음 구간이 가까워 감지가 늦어질 수 있다.'},
+{ id:'acc', title:'가속도 끊김 (Byte5)',
+  desc:'비행 중 가속도 센서 값이 갱신되지 않고 같은 값으로 멈춘다. 이어서 진동처럼 보이는 값이 들어온다.',
+  cond:['아밍','Auto(1)'], src:'sensor_freeze',
+  steps:[
+  { t:'0 s', h:'acc 3축 값 고정', data:'0x12 acc_x/y/z 가 매 프레임 같은 값', judge:'동결 타이머 시작',
+    fc:{type:'none', off:'—', on:'—'}, graf:'—', log:'' },
+  { t:'+0.2 s', h:'가속도 끊김 판정', data:'0.2 s 무변화', judge:'센서 동결 [ACC] → IMU 에러 (합성 20비행 평균 0.21 s 에 감지)',
+    fc:{type:'error', bits:[5], off:'보내지 않음', on:'에러 패킷 ×3 (IMU_Error)'},
+    graf:'가속도 끊김 "끊김" · 감지 이력 "가속도 끊김" 빨강', log:'[ALERT] 센서 동결 감지: ACC — 200ms 무변화\nimu_error 발생 [sensor_freeze:ACC] — FC 펄스 송신',
+    logOff:'[ALERT] 센서 동결 감지: ACC — 200ms 무변화\nimu_error 발생 [sensor_freeze:ACC] — FC 전송 차단 (…). 감지 상태만 기록합니다.' },
+  { t:'+0.3 s', h:'정상 패킷', data:'—', judge:'에러 송신 성공 100 ms 뒤',
+    fc:{type:'normal', bits:[], off:'—', on:'정상 패킷 ×3'}, graf:'(켜짐) FC 송신 이력 에러·정상 2행 (실제 캡처 3번 화면)', log:'' },
+  { t:'+1.0 s', h:'같은 비트 다른 판정', data:'값이 다시 흔들려 진동 판정이 켜짐', judge:'IMU 진동도 Byte5 → 같은 비트를 2 s 안에 이미 보냈으므로 재펄스 안 함',
+    fc:{type:'none', off:'—', on:'송신 없음 (홀드오프 2 s)'}, graf:'IMU 진동 "진동" · 감지 이력 빨강', log:'imu_error 발생 [vibration] — 같은 비트를 2s 안에 이미 송신해 중복 펄스 생략' }
+  ],
+  note:'수신 자체가 50 ms 넘게 끊겼다가 돌아온 경우는 "값이 같다"로 보지 않고 새로 측정한다(오경보 방지).'},
+{ id:'vib', title:'IMU 진동 (Byte5)',
+  desc:'모터·프로펠러 이상 등으로 가속도가 크게 흔들린다.',
+  cond:['아밍','Auto(1)'], src:'vibration',
+  steps:[
+  { t:'0 s', h:'진동 증가', data:'|acc| 0.5 s 표준편차 0.5 → 4 m/s²', judge:'2.5 초과 지속 시간 측정',
+    fc:{type:'none', off:'—', on:'—'}, graf:'IMU 진동 그래프가 2.5 기준선 위로', log:'' },
+  { t:'+0.2 s', h:'진동 판정', data:'2.5 초과 0.2 s', judge:'IMU 진동 경보',
+    fc:{type:'error', bits:[5], off:'보내지 않음', on:'에러 패킷 ×3 (IMU_Error)'},
+    graf:'IMU 진동 "진동" · 감지 이력 빨강', log:'[ALERT] IMU 진동 감지: |acc| 표준편차 4.02 m/s² > 2.5 (0.2s 지속)\nimu_error 발생 [vibration] — FC 펄스 송신',
+    logOff:'[ALERT] IMU 진동 감지: … \nimu_error 발생 [vibration] — FC 전송 차단 (…). 감지 상태만 기록합니다.' },
+  { t:'+0.3 s', h:'정상 패킷', data:'—', judge:'—', fc:{type:'normal', bits:[], off:'—', on:'정상 패킷 ×3'}, graf:'(켜짐) 송신 이력 2행', log:'' },
+  { t:'이후', h:'진동 해소', data:'표준편차 1.5 미만 1 s', judge:'해제', fc:{type:'none', off:'—', on:'해제는 보내지 않음'}, graf:'IMU 진동 "정상"', log:'[ALERT-CLEARED] IMU 진동 해제' }
+  ],
+  note:'기준 2.5 는 합성 데이터(정상 최대 ≈ 0.7)로 정했다. 실기 진동 분포를 확인하기 전까지 vibration 자동 송신은 끈 채 감지만 보는 것을 권한다.'},
+{ id:'bat', title:'배터리 · SOC (Byte3)',
+  desc:'비행 중 SOC 가 내려가 20 %, 15 % 를 차례로 지난다. 별도로 SOC 급락 사례도 본다.',
+  cond:['아밍','0x15 수신'], src:'battery',
+  steps:[
+  { t:'0 s', h:'SOC 20 % 미만', data:'0x15 SOC 19.8 %', judge:'1 s 지속 측정',
+    fc:{type:'none', off:'—', on:'—'}, graf:'SOC 그래프 20 % 선 아래', log:'' },
+  { t:'+1 s', h:'SOC 저하 판정', data:'1 s 지속', judge:'배터리 저하 (battery_low_error)',
+    fc:{type:'error', bits:[3], off:'보내지 않음', on:'에러 패킷 ×3 (Bat_Error)'},
+    graf:'SOC 판정 "저하" · 감지 이력 "SOC 위험" 빨강', log:'SOC 저하: 19.8 % (기준 20 %)\nbattery_low_error 발생 [battery:soc_low] — FC 펄스 송신',
+    logOff:'SOC 저하: 19.8 % (기준 20 %)\nbattery_low_error 발생 [battery:soc_low] — FC 전송 차단 (…). 감지 상태만 기록합니다.' },
+  { t:'+1.1 s', h:'정상 패킷', data:'—', judge:'—', fc:{type:'normal', bits:[], off:'—', on:'정상 패킷 ×3'}, graf:'—', log:'' },
+  { t:'수 분 뒤', h:'SOC 15 % 미만 1 s', data:'SOC 14.9 %', judge:'배터리 위험 (battery_critical_error). FC 도 같은 기준으로 Emergency 에 들어간다',
+    fc:{type:'error', bits:[3], off:'보내지 않음', on:'에러 패킷 ×3 → 100 ms → 정상 ×3 (마지막 Bat 송신 후 2 s 가 지났으므로 다시 보냄)'},
+    graf:'SOC 판정 "위험"', log:'SOC 위험: 14.9 % (기준 15 %)\nbattery_critical_error 발생 [battery:soc_crit] — FC 펄스 송신' },
+  { t:'별도 사례', h:'SOC 급락', data:'5 s 안에 80 % → 58 %', judge:'배터리 모듈 이상 의심 (급락은 원래 값의 10 %p 안으로 회복될 때까지 유지)',
+    fc:{type:'error', bits:[3], off:'보내지 않음', on:'에러 패킷 ×3 → 정상 ×3'}, graf:'SOC 판정 "급락"', log:'SOC 급락: 80.0 → 58.0 % (5s 이내) — 배터리 모듈 이상 의심' }
+  ],
+  note:'전압 규칙도 같은 Byte3: 79.2 V 미만 0.5 s(저전압), 76.8 V 미만 0.3 s(위험). 전압·SOC 가 모두 0 이면 "데이터 없음"으로 보고 판정하지 않는다.'},
+{ id:'merge', title:'동시 발생 (병합)',
+  desc:'가속도 끊김 직후 50 ms 안에 SOC 위험도 켜진다.',
+  cond:['아밍','Auto(1)'], src:'merge',
+  steps:[
+  { t:'0 ms', h:'가속도 끊김', data:'—', judge:'IMU 에러',
+    fc:{type:'error', bits:[5], off:'보내지 않음', on:'IMU 에러 패킷 ×3'}, graf:'가속도 끊김 "끊김"', log:'imu_error 발생 [sensor_freeze:ACC] — FC 펄스 송신' },
+  { t:'+50 ms', h:'SOC 위험', data:'—', judge:'펄스 창(100 ms) 안 → 두 비트를 합친 에러 패킷을 다시 보내고 정상은 그때부터 100 ms 뒤로',
+    fc:{type:'error', bits:[3,5], off:'보내지 않음', on:'IMU + Bat 에러 패킷 ×3'}, graf:'SOC 판정 "위험"', log:'battery_critical_error 발생 [battery:soc_crit] — FC 펄스 송신' },
+  { t:'+150 ms', h:'정상 패킷', data:'—', judge:'마지막 에러 송신 100 ms 뒤',
+    fc:{type:'normal', bits:[], off:'—', on:'정상 패킷 ×3 (한 번만)'}, graf:'(켜짐) 송신 이력: 에러(IMU) → 에러(IMU+Bat) → 정상', log:'' }
+  ],
+  note:'판정마다 켜고 끄는 스위치가 따로 있으므로, 예를 들어 battery 만 켜 두면 이 상황에서 Bat 비트만 나간다.'},
+{ id:'manual', title:'수동 송신 (fc_error.py)',
+  desc:'지상 시험 등에서 사람이 직접 FC 로 에러를 보낸다. main.py 가 실행 중이어야 한다.',
+  cond:['main.py 실행 중','디스암 권장'], manual:true,
+  steps:[
+  { t:'명령', h:'미리보기', data:'<code>python3 tools/fc_error.py pos</code>', judge:'보낼 패킷만 출력 — 아무것도 보내지 않음',
+    fc:{type:'none', off:'송신 없음', on:'송신 없음'}, graf:'—', log:'미리보기입니다 — 아무것도 전송하지 않았습니다.' },
+  { t:'명령', h:'펄스 송신', data:'<code>python3 tools/fc_error.py pos --yes</code>', judge:'명령 파일(fc_error_cmd.json)을 main.py 가 0.2 s 안에 읽어 처리',
+    fc:{type:'error', bits:[9], always:true, off:'에러 ×3 → 100 ms → 정상 ×3 (자동 송신 스위치와 무관)', on:'에러 ×3 → 100 ms → 정상 ×3'},
+    graf:'FC 송신 이력 "에러 / manual" → "정상"', log:'명령 파일 기록 완료 — main.py 가 읽어 전송합니다' },
+  { t:'명령', h:'켠 채 유지', data:'<code>python3 tools/fc_error.py pos --hold --yes</code>', judge:'정상 패킷을 보내지 않고 비트를 유지',
+    fc:{type:'error', bits:[9], always:true, off:'에러 ×3 (유지)', on:'에러 ×3 (유지)'}, graf:'송신 이력 "에러"', log:'방식: 상태 유지(hold) — --off / --clear 로 내릴 때까지 비트 유지' },
+  { t:'명령', h:'전부 해제', data:'<code>python3 tools/fc_error.py --clear --yes</code>', judge:'수동·자동 비트 모두 0',
+    fc:{type:'normal', bits:[], always:true, off:'정상 ×3', on:'정상 ×3'}, graf:'송신 이력 "정상 / clear"', log:'모든 에러 해제 — 정상 패킷 송신' }
+  ],
+  note:'imu·gps·bat·rc 는 FC 가 즉시 착륙·복귀할 수 있다. 지상(디스암)에서만 시험한다. main.py 가 꺼진 상태에서 --yes 를 쓰면 다음 실행 때 나가므로, 원치 않으면 fc_error_cmd.json 을 지운다.'},
+{ id:'comm', title:'통신 장애',
+  desc:'FC 데이터 끊김, FC 송신 포트 오류, InfluxDB 서버 다운.',
+  cond:['비행 중'],
+  steps:[
+  { t:'사례 1', h:'에러 송신 직후 FC 데이터가 끊김', data:'텔레메트리 수신 없음', judge:'송신 워커가 10 ms 마다 따로 돌기 때문에 100 ms 뒤 정상 패킷은 그대로 나간다',
+    fc:{type:'normal', bits:[], off:'—', on:'정상 ×3 (예정대로)'}, graf:'그래프가 멈춤 (수신 없음)', log:'' },
+  { t:'사례 2', h:'FC 송신 포트 쓰기 실패', data:'—', judge:'포트를 닫고 곧바로 재연결(실패하면 5 s 마다). 패킷은 큐에 남겨 0.5 s 뒤 재시도. 정상이 에러를 앞지르지 않음',
+    fc:{type:'none', off:'—', on:'재연결 후 에러 → 정상 순서로 송신'}, graf:'FC 송신 대기 숫자 &gt; 0', log:'에러 메시지 전송 실패: … — 포트를 닫고 재연결 대기' },
+  { t:'사례 3', h:'InfluxDB 서버 다운', data:'—', judge:'감지·FC 송신·CSV/Parquet 기록은 계속. InfluxDB 는 백그라운드 재연결',
+    fc:{type:'none', off:'영향 없음', on:'영향 없음'}, graf:'그 시간 동안 Grafana 데이터 공백', log:'InfluxDB 초기 연결 실패 — 백그라운드 재연결로 계속 진행' },
+  { t:'사례 4', h:'수신 50 ms 이상 공백 후 복귀', data:'—', judge:'모든 지속 시간 타이머를 새로 잰다 (공백을 "값이 같았다"로 보지 않음)',
+    fc:{type:'none', off:'—', on:'오경보 송신 없음'}, graf:'—', log:'' }
+  ]},
+{ id:'emer', title:'FC Emergency (2)',
+  desc:'FC 가 스스로 이상을 감지해 Emergency 로 바꾸고 그 자리에 착륙한다.',
+  cond:['아밍','Emergency(2)'],
+  steps:[
+  { t:'0 s', h:'flight_mode 1 → 2', data:'0x16 Byte5 = 2', judge:'경로 이탈·진동·예측은 Auto 에서만 → 판정 중지. 센서 동결은 Auto/Emergency 모두 판정',
+    fc:{type:'none', off:'—', on:'경로 이탈 경보가 켜져 있었다면 해제(송신 없음)'}, graf:'비행모드 "Emergency" (빨강) · 경로 판정 상태 "대기" · 예측 유효 꺼짐', log:'' },
+  { t:'착륙', h:'디스암', data:'mot_1 = 0', judge:'모든 게이트 닫힘. 비행 중 받은 새 미션이 있으면 이때 적용',
+    fc:{type:'none', off:'—', on:'—'}, graf:'Emergency 표시는 FC 가 바꿀 때까지 유지', log:'' }
+  ]},
+{ id:'stop', title:'종료',
+  desc:'Ctrl+C 또는 systemctl stop.',
+  cond:[],
+  steps:[
+  { t:'0 s', h:'수동 명령 감시 정지', data:'—', judge:'처리 중인 명령이 끝날 때까지 기다림', fc:{type:'none', off:'—', on:'—'}, graf:'—', log:'시스템 종료 중...' },
+  { t:'~0.5 s', h:'진행 중인 펄스 마무리', data:'—', judge:'정상 패킷을 기다리던 펄스만 마저 보낸다. 새 정상 패킷은 만들지 않는다 (latch 방식이면 해제 패킷 송신)',
+    fc:{type:'normal', bits:[], off:'—', on:'대기 중인 정상 ×3 이 있으면 송신'}, graf:'—', log:'시스템 모니터 중지' },
+  { t:'~2 s', h:'기록 마감', data:'—', judge:'InfluxDB 남은 배치 전송 · CSV/Parquet 마감', fc:{type:'none', off:'—', on:'—'}, graf:'—', log:'데이터 로깅 종료 …\n시스템 종료 완료' }
+  ]}
+];
+
+let cur = 0;
+let autoOn = false;
+try { autoOn = localStorage.getItem('fs_auto') === '1'; } catch(e) {}
+if (/[?&]auto=1/.test(location.search)) autoOn = true;
+
+const nav = document.getElementById('nav');
+nav.innerHTML = S.map((s,i)=>`<button role="tab" id="tab-${s.id}" aria-selected="${i===0}" data-i="${i}"><span class="num">${i}</span>${s.title}</button>`).join('');
+nav.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; cur = +b.dataset.i; render(); history.replaceState(null,'','#'+S[cur].id); });
+const h = location.hash.slice(1); const hi = S.findIndex(s=>s.id===h); if (hi >= 0) cur = hi;
+
+function fcBox(fc){
+  const always = fc.always;
+  const active = autoOn || always;
+  let cls = 'fc', body = active ? fc.on : fc.off, pk = '';
+  if (fc.type === 'error') { cls += active ? ' sent' : ' blocked'; if (active) pk = pktHTML(fc.bits); }
+  else if (fc.type === 'normal' && active && fc.on !== '—') { cls += ' normal'; pk = pktHTML([]); }
+  return [`<div class="box ${cls}"><b>FC 로 송신</b>${body}</div>`, pk];
+}
+
+function render(){
+  [...nav.children].forEach((b,i)=>b.setAttribute('aria-selected', i===cur));
+  const s = S[cur];
+  const chips = s.cond.map(c=>`<span class="chip">${c}</span>`).join('') +
+    (s.manual ? '<span class="chip on">수동 송신은 항상 나감</span>' :
+      `<span class="chip ${autoOn?'on':'off'}">자동 송신 ${autoOn?'켜짐':'꺼짐 (기본)'}</span>`);
+  const steps = s.steps.map(st => {
+    const lg = (!autoOn && st.logOff) ? st.logOff : st.log;
+    const fb = fcBox(st.fc);
+    return `<li class="step"><div class="t">${st.t}</div><div>
+      <h3>${st.h}</h3>
+      <div class="grid">
+        <div class="box"><b>FC → Jetson 데이터</b>${st.data}</div>
+        <div class="box"><b>Jetson 판정</b>${st.judge}</div>
+        ${fb[0]}
+        <div class="box"><b>Grafana</b>${st.graf}</div>
+      </div>
+      ${fb[1] ? `<div class="pktrow"><span>FC 로 나가는 패킷 (×3)</span>${fb[1]}</div>` : ''}
+      ${lg ? `<div class="log">${lg.replace(/</g,'&lt;')}</div>` : ''}
+    </div></li>`;
+  }).join('');
+  const onCfg = s.src && s.src !== 'merge' ? `<code>send_to_fc: true</code> + <code>auto_send.${s.src}: true</code>` : '<code>send_to_fc: true</code> + 해당 <code>auto_send</code> 항목';
+  document.getElementById('view').innerHTML = `
+    <div class="head">
+      <div><h2>${cur}. ${s.title}</h2><p>${s.desc}</p></div>
+      <div class="toggle" role="group" aria-label="자동 송신">
+        <button data-a="0" aria-pressed="${!autoOn}">자동 송신 꺼짐</button>
+        <button data-a="1" aria-pressed="${autoOn}">켜짐</button>
+      </div>
+    </div>
+    <div class="cond">${chips}</div>
+    ${autoOn && s.src ? `<div class="note info">켜짐 = ${onCfg} 으로 가정한 화면.</div>` : ''}
+    <ol class="steps" style="margin-top:14px">${steps}</ol>
+    ${s.note ? `<div class="note">${s.note}</div>` : ''}`;
+  document.querySelectorAll('.toggle button').forEach(b => b.onclick = () => {
+    autoOn = b.dataset.a === '1';
+    try { localStorage.setItem('fs_auto', autoOn ? '1' : '0'); } catch(e) {}
+    render();
+  });
+}
+document.getElementById('legendPkt').outerHTML = pktHTML([5]);
+render();
+</script>
+</body>
+</html>
