@@ -47,3 +47,37 @@ failsafe_v4/
 └── docs/                         프로토콜 엑셀 · 가이드 · 보고서 · 화면 예시 · history(v3 문서)
 ```
 
+## 실행
+
+```bash
+cd ~/failsafe_v4                      # 반드시 이 폴더에서 (logs/ data/ config.json 이 상대경로)
+# config.json 의 influxdb · uart 를 현장 값으로 확인 (기존 Jetson 값과 같게)
+python3 deploy/preflight_check.py     # 환경 점검
+python3 main.py
+```
+
+수동 에러 송신(main.py 실행 중, 다른 터미널):
+
+```bash
+python3 tools/fc_error.py imu --yes          # IMU 에러 ×3 → 100 ms → 정상 ×3
+python3 tools/fc_error.py pos --hold --yes   # 경로(Byte9) 에러를 켠 채 유지
+python3 tools/fc_error.py --clear --yes      # 전부 정상 ×3
+```
+
+## 검증
+
+```bash
+export HILS_DIR=/path/to/HILS_시뮬레이션     # 없으면 HILS 항목은 SKIP
+export FLIGHT_LOG_DIR=/path/to/합성비행_bin  # test_v4_flights (없으면 SKIP)
+export FLIGHT_CSV_DIR=/path/to/합성비행_CSV  # test_forecast_v4
+python3 test/fc_verify.py                  #  16 파싱·동기·체크섬·성능
+python3 test/fc_verify2.py                 #  12 CSV/Parquet 로거
+python3 test/fc_verify3.py                 #   9 서버 다운 복원력
+python3 test/test_freeze_and_forecast.py   #  83 동결·예측·error_* 필드·펄스/래치·수동 송신
+python3 test/test_route_monitor.py         # 104 경로 이탈·프로토콜·FC 송신 순서
+python3 test/test_v4_flights.py            #  17 합성 100비행 재생 (감지·FC 펄스·경로 이탈 주입)
+python3 test/test_forecast_v4.py           #  21 예측 v4 (모델 형식·정확도·엔진)
+python3 test/test_v4_regressions.py        #  12 교차검증 지적 회귀 (Manual 게이트·송신 워커·재연결·종료·공백 리셋)
+```
+
+2026-10-19 개발 PC(Python 3.12)에서 **274/274 통과**. Jetson(ARM)에서 다시 확인할 것.
